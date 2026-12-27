@@ -18,7 +18,7 @@ const today = () => dkey(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- saved data ---------- */
-const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today() });
+const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today(), goal: null, weights: {}, move: null, moves: {}, picks: {}, me: {}, dishes: [], water: {}, wins: {} });
 let S = load(), day = today(), lastToday = today(), tab = 'today';
 
 function load() {
@@ -40,10 +40,156 @@ function plan(p) {
   let why = '', cut = GOAL[p.goal][0];
   if (cut && age < 18) { cut = 0; why = 'Under 18, so this app keeps you at a maintenance target. Talk to a doctor before cutting calories.'; }
   else if (cut && bmi < 18.5) { cut = 0; why = 'Your weight is already low for your height, so the target is set to keep it steady.'; }
+  const g = p === S.profile ? S.goal : null;
+  if (g) {
+    if (age < 18 || bmi < 18.5 || g.done || reached(g, p)) return { burn, target: burn, why: age < 18 || bmi < 18.5 ? 'Your target is set to keep your weight steady.' : '' };
+    const held = Math.min(burn, Math.max(g.target, Math.min(burn, FLOOR[p.sex])));
+    return { burn, target: held, why: held === FLOOR[p.sex] ? `Your target is held at ${fmt(held)}. Going lower makes it hard to eat enough nutrients.` : '' };
+  }
   let target = burn - cut;
   if (cut && target < FLOOR[p.sex]) { target = Math.min(burn, FLOOR[p.sex]); why = `Your target is held at ${fmt(target)}. Going lower makes it hard to eat enough nutrients.`; }
   return { burn, target: Math.round(target / 10) * 10, why };
 }
+/* ---------- goal weight ---------- */
+const KCAL_KG = 7700;
+const goalKg = g => g.steps[g.at].kg;
+const reached = (g, p) => p.kg <= goalKg(g) + 0.05;
+const burnAt = (p, kg) => (10 * kg + 6.25 * p.cm - 5 * (new Date().getFullYear() - p.born) + (p.sex === 'm' ? 5 : -161)) * ACT[p.act][0];
+const lowestKg = p => Math.ceil(18.5 * (p.cm / 100) ** 2 * 2) / 2;
+const longDate = k => dparse(k).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+// Weight day by day. You burn less as you get lighter, and exercise builds up over the first weeks.
+function track(p, from, to, eat, mv) {
+  const out = [from]; let kg = from, d = 0; const off = mv && mv.start ? Math.max(0, daysBetween(mv.start, today())) + (mv.later || 0) : 0;
+  while (kg > to + 0.001) {
+    const cut = burnAt(p, kg) + moveRate(mv, kg, Math.floor((d + off) / 7)) - eat;
+    if ((cut < 20 && d > 28) || d >= 1460) return null;
+    kg -= Math.max(0, cut) / KCAL_KG; out.push(kg); d++;
+  }
+  return out;
+}
+const daysTo = (...a) => { const t = track(...a); return t ? t.length - 1 : Infinity; };
+function solve(p, from, to, want, mv) {
+  const burn = burnAt(p, from), floor = Math.min(FLOOR[p.sex], burn), top = from * 0.01 * KCAL_KG / 7; // never faster than 1% of body weight a week
+  const on = mv && mv.style !== 'none', at = T => on ? { ...mv, T: Math.min(60, T), add: Math.max(0, T - 60) } : null; // up to 15 minutes of extra walking on top of 60
+  const leastFor = T => { const total = burn + moveRate(at(T), from, 9); return Math.ceil(Math.min(burn, Math.max(floor, total - top)) / 10) * 10; };
+  let T = on ? 30 : 0, least = leastFor(T);
+  if (on) while (T < 75 && daysTo(p, from, to, least, at(T)) > want && leastFor(T + 5) <= Math.ceil(floor / 10) * 10) { T += 5; least = leastFor(T); }
+  let eat = least;
+  if (daysTo(p, from, to, least, at(T)) <= want) {
+    let lo = least, hi = burn; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; daysTo(p, from, to, m, at(T)) <= want ? lo = m : hi = m; }
+    eat = Math.max(least, Math.floor(lo / 10) * 10);
+  }
+  const path = track(p, from, to, eat, at(T)), days = path ? path.length - 1 : Infinity;
+  return { eat, days, ok: days <= want, T: Math.min(60, T), add: Math.max(0, T - 60), path, byPace: least > Math.ceil(floor / 10) * 10 };
+}
+function averageKg() { // average of the last 7 days, so one heavy morning doesn't matter
+  const w = Object.entries(S.weights).filter(([k]) => k > shift(today(), -7) && k <= today()).map(x => x[1]);
+  return w.length ? Math.round(w.reduce((a, b) => a + b) / w.length * 10) / 10 : S.profile.kg;
+}
+function replan() { // same date if possible, using current details
+  const g = S.goal, p = S.profile; if (!g || g.done || reached(g, p)) return;
+  const x = solve(p, p.kg, goalKg(g), g.due ? Math.max(7, Math.round((dparse(g.due) - dparse(today())) / 864e5)) : Math.round(g.steps[g.at].mo * 30.4), S.move);
+  if (S.move) { S.move.T = x.T; S.move.add = x.add; }
+  g.target = x.eat; g.due = Number.isFinite(x.days) ? (x.ok ? g.due : shift(today(), x.days)) : null;
+}
+// Best guess of today's weight: the last weigh-in, moved by the food and exercise logged since then.
+function nowKg() {
+  const last = Object.keys(S.weights).filter(k => k <= today()).sort().pop(); if (!last) return S.profile.kg;
+  let kg = S.profile.kg;
+  for (let k = last; k < today(); k = shift(k, 1)) { const pl = S.plan[k] || plan(S.profile), ate = total(entries(k)); kg -= (pl.burn + moved(k) - (ate >= pl.target * .6 ? ate : pl.target)) / KCAL_KG; }
+  return Math.max(S.profile.kg - 6, Math.min(S.profile.kg + 6, kg));
+}
+const span = d => d < 45 ? `${Math.max(1, Math.round(d / 7))} weeks` : `${+(Math.round(d / 30.4 * 2) / 2).toFixed(1)} months`;
+
+function goalCard(short) {
+  const g = S.goal, p = S.profile;
+  if (!g) return new Date().getFullYear() - p.born < 18 ? '' : '<div class="note"><p><strong>Have a goal weight?</strong> Get a daily target and a date to aim for.</p><div class="acts"><button class="link" data-do="goal">Set a goal</button></div></div>';
+  const next = g.steps[g.at + 1];
+  if (short && g.done) return '';
+  if (g.done) return `<section class="goal"><p><strong>Staying at ${p.kg} kg.</strong> <span class="soft">Your target now keeps you steady.</span></p><div class="acts"><button class="link" data-do="weigh">Log weight</button><button class="link" data-do="goal">New goal</button></div></section>`;
+  if (reached(g, p)) return `<section class="goal"><h2>You reached ${goalKg(g)} kg!</h2><p class="soft">That took real consistency. Your target is on maintenance until you choose what’s next.</p><div class="acts">${next ? `<button class="link" data-do="nextgoal">Start the ${next.kg} kg goal</button>` : ''}<button class="link" data-do="stay">Stay at this weight</button></div></section>`;
+  const to = goalKg(g), pct = Math.max(0, Math.min(1, (g.from - p.kg) / (g.from - to))), eat = plan(p).target, kg0 = Math.max(to + .01, nowKg()), path = track(p, kg0, to, eat, S.move), f = followed();
+  const real = f !== null && f < .8 ? daysTo(p, kg0, to, eat, { ...S.move, f }) : null;
+  return `<section class="goal"><header><h2>${to} kg</h2><span class="soft">${+(p.kg - to).toFixed(1)} kg to go</span></header>
+  <div class="track" role="img" aria-label="${Math.round(pct * 100)}% of the way"><i style="width:${pct * 100}%"></i></div><div class="ends soft small"><span>${g.from} kg on ${longDate(g.start)}</span><span>${to} kg</span></div>
+  <p>${path ? `${S.move ? 'Keep up the food and exercise' : 'Eat around your target'} and you’ll get there about <strong>${longDate(shift(today(), path.length - 1))}</strong>.` : 'Your target and daily burn are too close to set a date. Adding exercise will help.'}${next ? ` <span class="soft">Then ${next.kg} kg.</span>` : ''}</p>
+  ${real !== null ? `<p class="soft">With the exercise you did in the last 7 days, it’s closer to ${Number.isFinite(real) ? longDate(shift(today(), real)) : 'much later'}.</p>` : ''}
+  <button class="btn" data-do="weigh">Log weight</button></section>${onDate()}
+`;
+}
+function readGoal(f) {
+  const p = S.profile, low = lowestKg(p), v = id => num($('#' + id, f).value), kg = v('g1'), mo = v('t1'), two = $('#g2', f).value.trim(), kg2 = v('g2'), mo2 = v('t2');
+  if (new Date().getFullYear() - p.born < 18) return { err: 'Goal weights are for adults. Talk to a doctor about weight goals under 18.' };
+  if (isNaN(kg) || isNaN(mo)) return { wait: 'Enter a goal weight and a time to see your plan.' };
+  if (kg < low) return { err: `${kg} kg is below the healthy range for your height. The lowest goal here is ${low} kg.` };
+  if (kg >= p.kg) return { err: `Enter a goal below your current ${p.kg} kg, or choose to stay at this weight.` };
+  if (!(mo >= .5 && mo <= 36)) return { err: 'Enter a time from 0.5 to 36 months.' };
+  const steps = [{ kg, mo }];
+  if (two) {
+    if (isNaN(kg2) || kg2 >= kg) return { err: `Make the second goal lower than ${kg} kg.` };
+    if (kg2 < low) return { err: `${kg2} kg is below the healthy range for your height. The lowest goal here is ${low} kg.` };
+    if (isNaN(mo2)) return { wait: 'Enter a time for the second goal too.' };
+    if (!(mo2 >= .5 && mo2 <= 36)) return { err: 'Enter a time from 0.5 to 36 months.' };
+    steps.push({ kg: kg2, mo: mo2 });
+  }
+  return { steps };
+}
+function planText(p, from, step, start, first, mv) {
+  const want = Math.round(step.mo * 30.4), x = solve(p, from, step.kg, want, mv), hit = longDate(shift(start, want)), real = Number.isFinite(x.days), on = mv.style !== 'none';
+  let h = `<h2>${from} to ${step.kg} kg</h2><p class="eat">${ic('tools-kitchen-2')}<b>${fmt(x.eat)}</b> calories a day</p>${on ? `<p class="eat">${ic(STYLES[mv.style][2])}<b>${x.T + x.add}</b> minutes of exercise, 6 days a week</p>` : ''}`;
+  if (on && first && !(S.move && daysBetween(S.move.start, today()) > 20)) h += `<p class="soft small">Starts at about ${weekMin(x.T, 0)} minutes and builds up over 4 weeks.</p>`;
+  if (x.ok) h += `<p>You’d reach ${step.kg} kg by <strong>${longDate(shift(start, x.days))}</strong>, losing about ${((from - step.kg) / x.days * 7).toFixed(2)} kg a week.</p>`;
+  else {
+    h += `<p>${span(want)} is too fast ${on ? 'to do safely, even with exercise' : 'on food alone'}. ${x.byPace ? 'It would mean losing more than 1% of your weight a week.' : `It would mean eating less than ${fmt(x.eat)} a day, which is too low without a doctor’s guidance.`}</p>`;
+    h += real ? `<p>Expect <strong>${longDate(shift(start, x.days))}</strong> instead${span(x.days) === span(want) ? '' : `, in about ${span(x.days)}`}.</p>` : '<p>Eating less won’t get you there safely by itself. Choose an exercise style above.</p>';
+    if (!on && real) h += '<p>Choose an exercise style above to get there sooner.</p>';
+  }
+  if (first && real) {
+    const rows = []; for (let d = 30; d < x.days - 7; d += 30) rows.push([d, x.path[d]]); rows.push([x.days, step.kg]);
+    h += `<details><summary>See it month by month</summary><dl class="path">${rows.map(([d, kg]) => `<div><dt>${longDate(shift(start, d))}</dt><dd>${kg.toFixed(1)} kg</dd></div>`).join('')}</dl></details>`;
+  }
+  return { h, x, end: real ? shift(start, x.days) : null };
+}
+function openGoal() {
+  const p = S.profile, g = S.goal, a = g && !g.done ? g.steps[g.at] : null, b = a && g.steps[g.at + 1], left = a && g.due ? Math.max(.5, Math.round((dparse(g.due) - dparse(today())) / 864e5 / 30.4 * 2) / 2) : a ? a.mo : '';
+  const d = sheet(`<form id="gf" class="stack" novalidate><div><h1 style="font-size:1.5rem">Your goal</h1><p class="soft small">You’re at ${p.kg} kg now.</p></div>
+  <div class="two"><div class="field"><label for="g1">Goal weight, kg</label><input id="g1" inputmode="decimal" autocomplete="off" value="${a ? a.kg : ''}"></div><div class="field"><label for="t1">Time, in months</label><input id="t1" inputmode="decimal" autocomplete="off" value="${left}"></div></div>
+  <div class="two"><div class="field"><label for="g2">Next goal, kg</label><input id="g2" inputmode="decimal" autocomplete="off" placeholder="optional" value="${b ? b.kg : ''}"></div><div class="field"><label for="t2">Time, in months</label><input id="t2" inputmode="decimal" autocomplete="off" placeholder="optional" value="${b ? b.mo : ''}"></div></div>
+  <fieldset><legend>Exercise</legend><div class="pick">${Object.entries(STYLES).map(([k, x]) => `<label><input type="radio" name="style" value="${k}" ${k === (S.move ? S.move.style : 'low') ? 'checked' : ''}>${ic(x[2])}<span>${x[0]}<small>${x[1]}</small></span></label>`).join('')}</div></fieldset>
+  <div id="gp" class="planbox" aria-live="polite"></div>
+  <button class="btn">Use this plan</button><button type="button" class="link" data-do="stay" style="text-align:center">Just stay at my current weight</button></form>`, 'Your goal');
+  const f = $('#gf', d), box = $('#gp', d), btn = $('.btn', d); let ready = null;
+  const calc = () => {
+    const r = readGoal(f); ready = null; btn.disabled = !r.steps;
+    if (!r.steps) { box.innerHTML = `<p class="${r.err ? 'warn' : 'soft'}">${r.err || r.wait}</p>`; return; }
+    const mv = { style: f.elements.style.value, start: S.move ? S.move.start : today() }, one = planText(p, p.kg, r.steps[0], today(), true, mv); let h = one.h;
+    if (r.steps[1]) h += one.end ? planText(p, r.steps[0].kg, r.steps[1], one.end, false, { ...mv, later: one.x.days }).h + '<p class="soft small">The second plan is worked out again when you reach the first goal.</p>' : '';
+    box.innerHTML = h; ready = { steps: r.steps, at: 0, from: p.kg, start: today(), due: one.x.ok ? shift(today(), Math.round(r.steps[0].mo * 30.4)) : one.end, target: one.x.eat, mv: { ...mv, T: one.x.T, add: one.x.add } };
+  };
+  f.oninput = calc; calc();
+  f.onsubmit = e => { e.preventDefault(); calc(); if (!ready) return; const { mv, ...goal } = ready, same = S.move && S.move.style === mv.style; S.goal = goal;
+    S.move = mv.style === 'none' ? null : { style: mv.style, T: mv.T, add: mv.add, start: mv.start, pref: same ? S.move.pref : {}, swap: same ? S.move.swap : {}, week: same ? S.move.week || {} : {} };
+    stamp(today()); if (!save()) return; d.close(); go('today'); toast(`Plan set. ${fmt(plan(S.profile).target)} calories a day${S.move ? `, plus exercise from ${work(today()).length ? 'today' : 'tomorrow'}` : ''}`); };
+}
+function openWeigh() {
+  const d = sheet(`<form id="wf" class="stack" novalidate><div><h1 style="font-size:1.5rem">Log your weight</h1><p class="soft small">Mornings before eating are most consistent. The app uses your 7 day average, so ups and downs are fine.</p></div>
+  <div class="field"><label for="wk">Weight today, kg</label><input id="wk" inputmode="decimal" autocomplete="off" value="${S.weights[today()] || ''}"></div><p class="err" role="alert" hidden></p><button class="btn">Save weight</button></form>`, 'Log your weight');
+  $('#wk', d).focus();
+  $('#wf', d).onsubmit = e => {
+    e.preventDefault(); const kg = num($('#wk', d).value), er = $('.err', d);
+    if (!(kg >= 30 && kg <= 300)) { er.textContent = 'Enter a weight from 30 to 300 kg.'; er.hidden = false; return; }
+    const g = S.goal, was = g && !g.done && reached(g, S.profile), before = steps().filter(s => s.d).length;
+    S.weights[today()] = Math.round(kg * 10) / 10; S.profile.kg = averageKg(); stamp(today()); if (!save()) return; d.close(); render();
+    if (g && !g.done && !was && reached(g, S.profile)) { scrollTo(0, 0); confetti(); toast(`You reached ${goalKg(g)} kg!`); } else if (steps().filter(s => s.d).length > before) { const m = steps().filter(s => s.d).pop(); confetti(); toast(`Milestone! You reached ${m.kg} kg`); } else toast(`Saved. Your average is ${S.profile.kg} kg`);
+  };
+}
+function confetti(host = document.body) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const c = document.createElement('div'); c.className = 'confetti'; c.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 70; i++) { const b = document.createElement('i'); b.style.cssText = `left:${Math.random() * 100}%;background:${['#1F4FB4', '#FFC637', '#1D8A4C', '#8FB2FF'][i % 4]};animation-delay:${Math.random() * .6}s;animation-duration:${1.8 + Math.random() * 1.4}s;--x:${Math.random() * 120 - 60}px`; c.append(b); }
+  host.append(c); setTimeout(() => c.remove(), 4200);
+}
+
 const planFor = k => (k !== today() && S.plan[k]) || plan(S.profile);
 const entries = k => S.log[k] || [];
 const total = (list, m = 'k') => list.reduce((a, e) => a + e[m], 0);
@@ -113,7 +259,7 @@ function verdict(k, st, pl, list) {
   if (isToday) {
     if (st.s === 'in') return '<p><strong class="good">You’re on target today.</strong></p>';
     if (st.s === 'over') return '<p><strong class="over">Over for today.</strong> One day won’t undo your progress.</p>';
-    return pl.burn > pl.target ? `<p class="soft">Eating up to your target still leaves a deficit of about ${fmt(pl.burn - pl.target)}.</p>` : '';
+    const need = planFor(k).burn + Math.max(dayGoal(k), moved(k)); return need > pl.target ? `<p class="soft">Eat up to your target and do today’s exercise for a deficit of about ${fmt(need - pl.target)}.</p>` : '';
   }
   const d = Math.abs(diff) < 50 ? 'You ate about as much as you burned.' : diff > 0 ? `Deficit of about ${fmt(Math.round(diff / 10) * 10)} calories.` : `Surplus of about ${fmt(Math.round(-diff / 10) * 10)} calories.`;
   if (st.eaten < 0.6 * st.target) return '<p class="soft">This looks low. Add anything you missed.</p>';
@@ -123,23 +269,23 @@ const dayName = k => k === today() ? 'Today' : k === shift(today(), -1) ? 'Yeste
 const amount = e => e.gram ? `${fmt(e.q)} g` : `${+e.q.toFixed(2)} × ${e.unit}`;
 
 function viewToday() {
-  const pl = planFor(day), list = entries(day), st = status(day), end = day > shift(today(), -7) ? today() : shift(day, 3);
+  const base = planFor(day), pl = { ...base, burn: base.burn + moved(day) }, list = entries(day), st = status(day), end = day > shift(today(), -7) ? today() : shift(day, 3);
   let week = '';
   for (let i = 6; i >= 0; i--) {
     const k = shift(end, -i), s = status(k);
-    week += `<button data-day="${k}" ${k === day ? 'aria-current="date"' : ''} aria-label="${dayName(k)}, ${s.s === 'none' ? 'nothing logged' : fmt(s.eaten) + ' calories'}"><span>${dparse(k).toLocaleDateString('en-US', { weekday: 'short' })}</span><svg viewBox="0 0 24 24" aria-hidden="true">${ring(s, 9, 4, 24)}</svg></button>`;
+    week += `<button data-day="${k}" ${k === day ? 'aria-current="date"' : ''} aria-label="${dayName(k)}, ${s.s === 'none' ? 'nothing logged' : fmt(s.eaten) + ' calories'}"><span>${dparse(k).toLocaleDateString('en-US', { weekday: 'short' })}</span><svg viewBox="0 0 36 36" aria-hidden="true">${ring(s, 15.5, 4, 36)}<text x="18" y="22.5" text-anchor="middle">${dparse(k).getDate()}</text></svg></button>`;
   }
   const prev = shift(day, -1);
   const meals = MEALS.map((m, mi) => {
     const es = list.filter(e => e.m === mi), y = entries(prev).filter(e => e.m === mi);
-    return `<section class="meal"><header><h2>${m}</h2>${es.length ? `<span class="soft">${fmt(total(es))}</span>` : ''}<button class="link" data-addto="${mi}" aria-label="Add to ${m}">Add</button></header>` +
+    return `<section class="meal"><header>${ic(['sunrise', 'sun', 'moon', 'cookie'][mi])}<h2>${m}</h2>${es.length ? `<span class="soft">${fmt(total(es))}</span>` : ''}<button class="link" data-addto="${mi}" aria-label="Add to ${m}">Add</button></header>` +
       es.map(e => `<button class="row" data-entry="${e.id}"><span>${esc(e.n)}<small>${esc(amount(e))}</small></span><b>${fmt(e.k)}</b></button>`).join('') +
       (!es.length && y.length ? `<button class="link small" data-repeat="${mi}">Repeat ${day === today() ? 'yesterday’s' : 'the day before’s'} ${m.toLowerCase()} (${fmt(total(y))})</button>` : '') + '</section>';
   }).join('');
-  return `<div class="cloth"><h1 hidden>${dayName(day)}</h1><div class="week">${week}</div>${plate(st)}</div>
-  <dl class="sums"><div><dt>Eaten</dt><dd>${fmt(st.eaten)}</dd></div><div><dt>Target</dt><dd>${fmt(pl.target)}</dd></div><div><dt>You burn</dt><dd>${fmt(pl.burn)}</dd></div></dl>
-  <div class="verdict">${day !== today() ? `<p><strong>${dayName(day)}</strong></p>` : ''}${verdict(day, st, pl, list)}${list.length ? `<p class="soft small">Protein ${fmt(total(list, 'p'))} g, carbs ${fmt(total(list, 'c'))} g, fat ${fmt(total(list, 'f'))} g</p>` : ''}</div>
-  ${backupNote()}${meals}`;
+  return `<div class="cloth"><div class="weekbox"><div class="date"><button data-step="-1" aria-label="Previous day">${ic('chevron-left')}</button><h1>${dparse(day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h1><button data-step="1" aria-label="Next day" ${day === today() ? 'disabled' : ''}>${ic('chevron-right')}</button></div><div class="week">${week}</div></div>${plate(st)}</div>
+  <dl class="sums"><div><dt>Eaten</dt><dd>${fmt(st.eaten)}</dd></div><div><dt>Target</dt><dd>${fmt(pl.target)}</dd></div><button class="stat" data-do="burn"><dt>Burn needed <span class="what" aria-hidden="true">?</span></dt><dd>${fmt(base.burn + dayGoal(day))}</dd></button></dl>
+  <div class="verdict">${verdict(day, st, pl, list)}${list.length ? `<p class="soft small">Protein ${fmt(total(list, 'p'))} g, carbs ${fmt(total(list, 'c'))} g, fat ${fmt(total(list, 'f'))} g</p>` : ''}</div>
+  ${day === today() ? questStrip() : ''}${moveCard(day)}${meals}${backupNote()}`;
 }
 function backupNote() {
   const days = Object.values(S.log).filter(l => l.length).length;
@@ -162,7 +308,7 @@ function viewInstall() {
   <p class="soft">After that it works without internet.</p><button class="link" data-do="skip">Use it in the browser instead</button></div>`;
 }
 function profileForm(p, first) {
-  const v = p || { sex: '', act: '', goal: 'gentle' }, ft = p && p.unit === 'ft', inches = p ? p.cm / 2.54 : 0;
+  const v = p || { sex: '', act: '', goal: 'keep' }, ft = p && p.unit === 'ft', inches = p ? p.cm / 2.54 : 0;
   let f = Math.floor(inches / 12), i = Math.round(inches - f * 12); if (i === 12) { f++; i = 0; }
   const radios = (name, map) => Object.entries(map).map(([k, x]) => `<label><input type="radio" name="${name}" value="${k}" required ${v[name] === k ? 'checked' : ''}><span>${x[1]}${x[2] ? `<small>${x[2]}</small>` : ''}</span></label>`).join('');
   return `<form id="pf" class="stack" novalidate>
@@ -172,7 +318,6 @@ function profileForm(p, first) {
   <div class="field"><div class="lab">Height</div><div class="two" id="hcm" ${ft ? 'hidden' : ''}><input id="cm" aria-label="Height in centimeters" placeholder="cm" inputmode="decimal" autocomplete="off" value="${p ? Math.round(p.cm) : ''}"><button type="button" class="link" data-unit="ft">Use feet and inches</button></div>
   <div id="hft" ${ft ? '' : 'hidden'}><div class="two"><input id="ft" aria-label="Feet" placeholder="feet" inputmode="numeric" autocomplete="off" value="${p ? f : ''}"><input id="in" aria-label="Inches" placeholder="inches" inputmode="decimal" autocomplete="off" value="${p ? i : ''}"></div><button type="button" class="link" data-unit="cm">Use centimeters</button></div></div>
   <fieldset><legend>How active are you?</legend><div class="pick">${radios('act', ACT)}</div></fieldset>
-  <fieldset><legend>Goal</legend><div class="pick">${radios('goal', GOAL)}</div></fieldset>
   <p class="soft small">The target is an estimate, not medical advice. If you’re pregnant, breastfeeding, have a medical condition or have had an eating disorder, ask a doctor before cutting calories.</p>
   <p class="err" role="alert" hidden></p><button class="btn">${first ? 'Start' : 'Save changes'}</button></form>`;
 }
@@ -184,7 +329,7 @@ function readProfile(form) {
   if (!(kg >= 30 && kg <= 300)) return 'Enter a weight from 30 to 300 kg.';
   if (!(cm >= 120 && cm <= 230)) return ft ? 'Check your height in feet and inches.' : 'Enter a height from 120 to 230 cm.';
   if (!r('act')) return 'Choose how active you are.';
-  return { sex: r('sex'), born: new Date().getFullYear() - age, kg, cm: Math.round(cm * 10) / 10, unit: ft ? 'ft' : 'cm', act: r('act'), goal: r('goal') };
+  return { sex: r('sex'), born: new Date().getFullYear() - age, kg, cm: Math.round(cm * 10) / 10, unit: ft ? 'ft' : 'cm', act: r('act'), goal: S.profile ? S.profile.goal : 'keep' };
 }
 function viewSetup() {
   return `<div class="pad stack" style="padding-top:calc(2rem + env(safe-area-inset-top))"><div><h1>Let’s work out your daily target</h1><p class="soft" style="margin-top:.5rem">This stays on your phone.</p></div>${profileForm(null, true)}<button class="link" data-do="restore">I have a backup to restore</button></div>`;
@@ -194,10 +339,10 @@ function viewSetup() {
 function viewSettings() {
   const pl = plan(S.profile), p = S.profile;
   return `<div class="pad set"><h1>Settings</h1>
-  <section><h2>Your target</h2><p>${fmt(pl.target)} calories a day. You burn about ${fmt(pl.burn)}.</p>${pl.why ? `<p class="soft">${pl.why}</p>` : ''}<p class="soft">${p.kg} kg, ${ACT[p.act][1].toLowerCase()}, goal: ${GOAL[p.goal][1].toLowerCase()}. Update your weight every few weeks so the target stays right.</p><button class="btn quiet" data-do="profile">Edit details</button></section>
+  <section><h2>Your target</h2><p>${fmt(pl.target)} calories a day. You burn about ${fmt(pl.burn)}.</p>${pl.why ? `<p class="soft">${pl.why}</p>` : ''}<p class="soft">${p.kg} kg, ${ACT[p.act][1].toLowerCase()}, goal: ${S.goal ? (S.goal.done ? 'stay at this weight' : goalKg(S.goal) + ' kg') : GOAL[p.goal][1].toLowerCase()}. Log your weight about once a week so the numbers stay right.</p><button class="btn quiet" data-do="goal">${S.goal ? 'Change goal' : 'Set a goal'}</button><button class="btn quiet" data-do="profile">Edit details</button></section>
   <section><h2>Backup</h2><p class="soft">${S.backup ? 'Last saved ' + new Date(S.backup).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + '.' : 'Never saved.'} Your log lives only on this phone, so keep a copy in Files, Drive or a chat with yourself.</p><button class="btn" data-do="backup">Save backup</button><button class="btn quiet" data-do="restore">Restore backup</button></section>
   <section><h2>Your foods</h2>${S.foods.length ? '<div>' + S.foods.map(f => `<button class="row" data-editfood="${esc(f.i)}"><span>${esc(f.n)}<small>${esc(f.u[0][0])}</small></span><b>${fmt(f.k)}</b></button>`).join('') + '</div>' : '<p class="soft">Foods you create or change show up here.</p>'}<button class="btn quiet" data-do="newfood">Create a food</button></section>
-  <section><h2>Where the numbers come from</h2><p class="soft">Basic foods use the USDA nutrient database. Filipino dishes are estimates worked out from typical recipes. Packaged foods and Jollibee use published labels; Jollibee figures are from its US menu, so Philippine servings may differ. If a label in your hand says something else, trust the label.</p></section>
+  <section><h2>Where the numbers come from</h2><p class="soft">Basic foods use the USDA nutrient database. Filipino dishes are estimates worked out from typical recipes. Packaged foods and Jollibee use published labels; Jollibee figures are from its US menu, so Philippine servings may differ. If a label in your hand says something else, trust the label.</p><p class="soft">Burn needed is what your body burns by itself plus your exercise for the day. Exercise calories use standard activity values and count only what you burn above resting. They’re estimates too.</p><p class="soft">Photo recognition uses Google’s AIY food model, changed to run on your phone. It suggests, you confirm.</p></section>
   <section><h2>Start over</h2><button class="btn risk" data-do="wipe">Delete everything on this phone</button></section></div>`;
 }
 
@@ -206,7 +351,8 @@ function render() {
   const v = $('#view'), nav = $('#tabs');
   nav.hidden = !S.profile;
   if (!S.profile) { v.innerHTML = !standalone && !skipInstall ? viewInstall() : viewSetup(); return; }
-  v.innerHTML = tab === 'settings' ? viewSettings() : viewToday();
+  v.innerHTML = ({ settings: viewSettings, move: viewMove, goal: viewGoal, today: viewToday })[tab]();
+  checkWins();
   nav.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
 function go(t) { tab = t; render(); scrollTo(0, 0); }
@@ -221,7 +367,7 @@ function toast(msg, label, fn) {
 }
 document.querySelectorAll('dialog').forEach(d => {
   d.addEventListener('click', e => { if (e.target === d && d.id === 'sheet') { const r = d.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) d.close(); } });
-  d.addEventListener('close', () => { const t = $('#toast'); if (d.contains(t)) document.body.append(t); });
+  d.addEventListener('close', () => { const t = $('#toast'); if (d.contains(t)) document.body.append(t); if (typeof checkWins === 'function') checkWins(); });
 });
 function sheet(html, label) { const d = $('#sheet'), t = $('#toast'); if (d.contains(t)) document.body.append(t); d.innerHTML = html; d.setAttribute('aria-label', label); if (!d.open) d.showModal(); d.scrollTop = 0; return d; }
 
@@ -231,15 +377,15 @@ const guessMeal = () => { const h = new Date().getHours(); return h < 4 ? 3 : h 
 const foodRow = f => { const u = f.u[0], k = f.k * u[1] / 100; return `<button class="row" data-food="${esc(f.i)}"><span>${esc(f.n)}<small>1 ${esc(u[0].replace(/^(1|100 g)$/, '$1')).replace(/^100 g$/, '100 g')}${f.s === 'r' ? ', estimate' : ''}</small></span><b>${fmt(k)}</b></button>`.replace('<small>1 100 g', '<small>100 g').replace(/<small>1 (\d)/, '<small>$1').replace(/<small>1 (half|third|quarter) /, '<small>$1 '); };
 function openSearch(meal) {
   addMeal = meal; const d = $('#search');
-  d.innerHTML = `<div class="bar"><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search food" aria-label="Search food"><button class="link" data-do="closesearch">Close</button></div><div class="res"></div>`;
-  d.showModal(); results(''); $('#q').focus();
+  d.innerHTML = `<div class="bar"><button class="camb" data-photo="${meal}" aria-label="Use a photo">${ic('camera')}</button><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search food" aria-label="Search food"><button class="link" data-do="closesearch">Close</button></div><div class="res"></div>`;
+  d.showModal(); results('');
   $('#q').oninput = e => results(e.target.value);
 }
 function results(q) {
   const box = $('#search .res'); let h = '';
   if (!q.trim()) {
     const rec = S.recent.map(food).filter(Boolean).slice(0, 12), starters = ['rice', 'chickenadobo', 'porksinigang', 'friedegg', 'pandesal', 'nes3in1', 'luckyme', 'cjthigh', 'mango', 'banana'].map(food);
-    h = `<h2>${rec.length ? 'Recent' : 'Common foods'}</h2>` + (rec.length ? rec : starters).map(foodRow).join('');
+    h = `<button class="btn photo-btn" data-photo="${addMeal}">${ic('camera')} Take a photo of your food</button><h2>${rec.length ? 'Recent' : 'Common foods'}</h2>` + (rec.length ? rec : starters).map(foodRow).join('');
   } else {
     const { main, more } = find(q);
     h = main.map(foodRow).join('') + (more.length ? `<h2>${main.length ? 'More from the USDA list' : 'From the USDA list'}</h2>` + more.map(foodRow).join('') : '');
@@ -309,7 +455,7 @@ function openCreate(base, entry) {
 
 /* ---------- backup ---------- */
 async function backup() {
-  const name = `sabay-backup-${today()}.txt`, text = JSON.stringify({ app: 'sabay', saved: new Date().toISOString(), data: { ...S, backup: Date.now() } });
+  const name = `sabay-backup-${today()}.txt`, text = JSON.stringify({ app: 'sabay', saved: new Date().toISOString(), data: { ...S, backup: Date.now() }, eye: eyes().map(({ f, v }) => ({ f, v })) });
   const file = new File([text], name, { type: 'text/plain' });
   if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
     try { await navigator.share({ files: [file], title: name }); }
@@ -325,6 +471,16 @@ function cleanBackup(raw) { // only accept fields in the shape the app writes
   if (d.profile) { const p = d.profile; if (!ACT[p.act] || !GOAL[p.goal] || !FLOOR[p.sex]) throw 0; n.profile = { sex: p.sex, born: N(p.born), kg: N(p.kg), cm: N(p.cm), unit: p.unit === 'ft' ? 'ft' : 'cm', act: p.act, goal: p.goal }; }
   for (const [k, list] of Object.entries(d.log)) { if (!/^\d{4}-\d\d-\d\d$/.test(k)) throw 0; n.log[k] = list.map(e => ({ id: /^\w+$/.test(e.id) ? e.id : uid(), fid: T(e.fid), n: T(e.n), unit: T(e.unit), gram: !!e.gram, q: N(e.q), m: [0, 1, 2, 3].includes(e.m) ? e.m : 3, k: N(e.k), p: N(e.p), c: N(e.c), f: N(e.f), src: e.src ? F(e.src) : undefined })); }
   for (const [k, p] of Object.entries(d.plan || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.plan[k] = { burn: N(p.burn), target: N(p.target) };
+  for (const [k, w] of Object.entries(d.weights || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.weights[k] = N(w);
+  if (d.goal) { const g = d.goal, D = x => { if (x !== null && !/^\d{4}-\d\d-\d\d$/.test(x)) throw 0; return x; }; n.goal = { steps: g.steps.slice(0, 2).map(x => ({ kg: N(x.kg), mo: N(x.mo) })), at: 0, from: N(g.from), start: D(g.start), due: D(g.due), target: N(g.target), done: g.done ? true : undefined }; if (!n.goal.steps.length) throw 0; }
+  if (d.move) { const m = d.move, ok = o => Object.fromEntries(Object.entries(o || {}).filter(([k, x]) => /^[\d-]+:\d$/.test(k) && EX[x])); if (!['low', 'mix'].includes(m.style) || !/^\d{4}-\d\d-\d\d$/.test(m.start)) throw 0; n.move = { style: m.style, T: Math.max(15, Math.min(60, five(N(m.T)))), add: Math.min(15, N(m.add || 0)), start: m.start, pref: ok(m.pref), swap: ok(m.swap), week: Object.fromEntries(Object.entries(m.week || {}).filter(([k, l]) => /^[0-6]$/.test(k) && l.length && l.every(x => EX[x]))) }; }
+  const slotOk = x => Number.isInteger(x) && x >= 0 && x < 100;
+  for (const [k, l] of Object.entries(d.picks || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.picks[k] = l.filter(e => EX[e.x] && slotOk(e.slot)).map(e => ({ x: e.x, min: N(e.min), slot: e.slot }));
+  for (const [k, l] of Object.entries(d.moves || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.moves[k] = l.filter(e => EX[e.x]).map(e => ({ id: /^\w+$/.test(e.id) ? e.id : uid(), x: e.x, min: N(e.min), k: N(e.k), slot: slotOk(e.slot) ? e.slot : null }));
+  const dayMap = (o, fn) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => /^\d{4}-\d\d-\d\d$/.test(k)).map(([k, x]) => [k, fn(x)]));
+  n.water = dayMap(d.water, x => Math.min(8, N(x))); n.wins = dayMap(d.wins, l => l.filter(x => /^[a-z]+$/.test(x)));
+  if (d.me && d.me.finger) n.me = { finger: N(d.me.finger) }; n.dishes = (d.dishes || []).map(x => ({ n: T(x.n), cm: N(x.cm) }));
+  n.eye = Array.isArray(o.eye) ? o.eye.filter(x => typeof x.v === 'string' && /^[\w+/=]{1300,1400}$/.test(x.v)).slice(-250).map(x => ({ f: T(x.f), v: x.v })) : null;
   n.foods = (d.foods || []).map(F); n.recent = (d.recent || []).map(T); n.backup = d.backup || null;
   return n;
 }
@@ -334,7 +490,7 @@ function restore() {
     const file = i.files[0]; if (!file) return; let n;
     try { n = cleanBackup(await file.text()); } catch (e) { toast('That isn’t a Sabay backup. Choose a file named sabay-backup.'); return; }
     const days = Object.values(n.log).filter(l => l.length).length, now = Object.values(S.log).filter(l => l.length).length;
-    const use = () => { const old = S; S = n; if (!save()) { S = old; return; } skipInstall = true; $('#sheet').close(); day = today(); go('today'); toast('Backup restored'); };
+    const use = () => { const old = S, ey = n.eye; delete n.eye; S = n; if (ey) { seen = ey; try { localStorage.setItem(EYE, JSON.stringify(ey)); } catch (e) { /* recognition memory is optional */ } } if (!save()) { S = old; return; } skipInstall = true; $('#sheet').close(); day = today(); go('today'); toast('Backup restored'); };
     if (!now) return use();
     const d = sheet(`<div class="stack"><h1 style="font-size:1.5rem">Replace what’s on this phone?</h1><p>The backup has ${days} logged ${days === 1 ? 'day' : 'days'}. It will replace the ${now} on this phone.</p><button class="btn" id="yes">Replace with backup</button><button class="btn quiet" id="no">Keep current log</button></div>`, 'Restore backup');
     $('#yes', d).onclick = use; $('#no', d).onclick = () => d.close();
@@ -344,7 +500,21 @@ function restore() {
 
 /* ---------- taps ---------- */
 const DO = {
-  backup, restore,
+  goal: openGoal, weigh: openWeigh, timer: openTimer,
+  extra() { sheet(`<div class="stack"><h1 style="font-size:1.5rem">What did you do?</h1><div>${guide(tab === 'today' ? day : today())}</div></div>`, 'Log another exercise'); },
+  pick: openPick, catchup, later() { const s = slip(); if (!s) return; S.goal.due = shift(today(), s.eta); save(); render(); toast(`Goal date moved to ${longDate(S.goal.due)}`); },
+  stay() { S.goal = { steps: [{ kg: S.profile.kg, mo: 1 }], at: 0, from: S.profile.kg, start: today(), due: today(), target: plan(S.profile).burn, done: true }; if (S.move) { S.move.T = Math.min(30, S.move.T); S.move.add = 0; } stamp(today()); save(); if ($('#sheet').open) $('#sheet').close(); go('today'); toast(`Your target is ${fmt(plan(S.profile).target)} a day to stay steady`); },
+  nextgoal() { const g = S.goal; g.steps = g.steps.slice(g.at + 1); const s = g.steps[0]; Object.assign(g, { at: 0, from: S.profile.kg, start: today(), due: shift(today(), Math.round(s.mo * 30.4)) }); replan(); stamp(today()); save(); go('goal'); openGoal(); },
+  burn() {
+    const b = planFor(day).burn, need = dayGoal(day), got = moved(day), left = Math.max(0, need - got), now = day === today();
+    const d = sheet(`<div class="stack"><h1 style="font-size:1.5rem">Burn needed${now ? ' today' : ''}: ${fmt(b + need)}</h1>
+    <div class="split" role="img" aria-label="${fmt(b)} automatic, ${fmt(need)} from exercise"><i style="flex:${b}"></i>${need ? `<i class="x" style="flex:${need}"></i>` : ''}</div>
+    <div class="line">${ic('heart', 'chip')}<div><p><strong>${fmt(b)} automatic</strong></p><p class="soft">Your body burns this by itself in a full day: breathing, heartbeat, keeping warm and your usual activity. You don’t need to do anything.</p></div></div>
+    <div class="line">${ic('flame', 'chip warm')}<div><p><strong>${need ? `${fmt(need)} with exercise` : 'No exercise needed'}</strong></p><p class="soft">${need ? got >= need * .95 ? `Done! You burned ${fmt(got)}.` : `${got ? `You’ve burned ${fmt(got)}, so ${fmt(left)} to go.` : now ? 'This is the part you do. Your exercise for today covers it.' : 'Not logged for this day.'}` : S.move ? 'It’s a rest day.' : 'You don’t have an exercise plan yet.'}</p></div></div>
+    <p>Eat about ${fmt(planFor(day).target)}, burn ${fmt(b + need)}, and you’re about <strong>${fmt(b + need - planFor(day).target)}</strong> calories down for the day.</p>
+    <p class="soft small">These are estimates based on your details and activity level.</p>
+    ${now && left > 0 ? '<button class="btn" data-do="pick">Choose today’s exercise</button><button class="link" id="ok" style="text-align:center">Close</button>' : '<button class="btn" id="ok">Got it</button>'}</div>`, 'Burn needed'); $('#ok', d).onclick = () => d.close();
+  },
   skip() { skipInstall = true; render(); scrollTo(0, 0); },
   async install() { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice; installEvent = null; render(); },
   closesearch() { $('#search').close(); },
@@ -352,7 +522,7 @@ const DO = {
   profile() { sheet(`<h1 style="font-size:1.5rem;margin-bottom:1.25rem">Your details</h1>${profileForm(S.profile, false)}`, 'Your details'); },
   wipe() {
     const d = sheet('<div class="stack"><h1 style="font-size:1.5rem">Delete everything?</h1><p>Your log, foods and details will be erased from this phone. Only a backup can bring them back.</p><button class="btn risk" id="yes">Delete everything</button><button class="btn" id="no">Keep my log</button></div>', 'Delete everything');
-    $('#yes', d).onclick = () => { S = blank(); save(); skipInstall = true; d.close(); go('today'); }; $('#no', d).onclick = () => d.close();
+    $('#yes', d).onclick = () => { S = blank(); seen = []; try { localStorage.removeItem(EYE); } catch (e) { /* nothing to remove */ } save(); skipInstall = true; d.close(); go('today'); }; $('#no', d).onclick = () => d.close();
   }
 };
 document.addEventListener('click', e => {
@@ -360,6 +530,10 @@ document.addEventListener('click', e => {
   if (t.do) DO[t.do]();
   else if (t.tab) { if (t.tab === 'today') day = today(); go(t.tab); }
   else if (b.id === 'add') { if (tab !== 'today') { day = today(); go('today'); } openSearch(day === today() ? guessMeal() : 0); }
+  else if (t.step) { day = shift(day, +t.step); if (day > today()) day = today(); render(); }
+  else if (t.more) { const [x, m] = t.more.split('|'); addPick(x, +m); }
+  else if (t.move) { const [k, sl, x, m] = t.move.split('|'); openMove(k, sl === '' ? null : +sl, x, +m); }
+  else if (t.tick) { const [k, sl, x, m, id] = t.tick.split('|'); tick(k, sl === '' ? null : +sl, x, +m, id); }
   else if (t.day) { day = t.day; render(); }
   else if (t.addto) openSearch(+t.addto);
   else if (t.food) openFood(food(t.food));
@@ -378,15 +552,16 @@ document.addEventListener('submit', e => {
   if (e.target.id !== 'pf') return; e.preventDefault();
   const p = readProfile(e.target), er = $('.err', e.target);
   if (typeof p === 'string') { er.textContent = p; er.hidden = false; er.scrollIntoView({ block: 'center' }); return; }
-  const first = !S.profile; S.profile = p; if (S.log[today()]) stamp(today());
+  const first = !S.profile; if (first || p.kg !== S.profile.kg) S.weights[today()] = p.kg; S.profile = p; replan(); if (S.log[today()]) stamp(today());
   if (!save()) return; $('#sheet').close();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  first ? go('today') : render();
+  if (first) { go('today'); if (new Date().getFullYear() - p.born >= 18) { openGoal(); return; } } else render();
   const pl = plan(p); toast(pl.why || `Your target is ${fmt(pl.target)} calories a day`);
 });
 document.addEventListener('input', e => { const f = e.target.closest('form'), er = f && $('.err', f); if (er) er.hidden = true; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; const n = today(); if (n !== lastToday) { if (day === lastToday) day = n; lastToday = n; if (!document.querySelector('dialog[open]')) render(); } });
 
+document.querySelectorAll('[data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); });
 render();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').then(reg => {
