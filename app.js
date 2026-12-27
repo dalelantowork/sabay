@@ -18,7 +18,7 @@ const today = () => dkey(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- saved data ---------- */
-const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today(), goal: null, weights: {}, move: null, moves: {}, picks: {}, me: {}, dishes: [], water: {}, wins: {} });
+const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today(), goal: null, weights: {}, move: null, moves: {}, picks: {}, me: {}, dishes: [], water: {}, wins: {}, menu: {}, nah: [] });
 let S = load(), day = today(), lastToday = today(), tab = 'today';
 
 function load() {
@@ -280,12 +280,12 @@ function viewToday() {
     const es = list.filter(e => e.m === mi), y = entries(prev).filter(e => e.m === mi);
     return `<section class="meal"><header>${ic(['sunrise', 'sun', 'moon', 'cookie'][mi])}<h2>${m}</h2>${es.length ? `<span class="soft">${fmt(total(es))}</span>` : ''}<button class="link" data-addto="${mi}" aria-label="Add to ${m}">Add</button></header>` +
       es.map(e => `<button class="row" data-entry="${e.id}"><span>${esc(e.n)}<small>${esc(amount(e))}</small></span><b>${fmt(e.k)}</b></button>`).join('') +
-      (!es.length && y.length ? `<button class="link small" data-repeat="${mi}">Repeat ${day === today() ? 'yesterday’s' : 'the day before’s'} ${m.toLowerCase()} (${fmt(total(y))})</button>` : '') + '</section>';
+      mealExtras(mi, es) + (!es.length && y.length ? `<button class="link small" data-repeat="${mi}">Repeat ${day === today() ? 'yesterday’s' : 'the day before’s'} ${m.toLowerCase()} (${fmt(total(y))})</button>` : '') + '</section>';
   }).join('');
   return `<div class="cloth"><div class="weekbox"><div class="date"><button data-step="-1" aria-label="Previous day">${ic('chevron-left')}</button><h1>${dparse(day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h1><button data-step="1" aria-label="Next day" ${day === today() ? 'disabled' : ''}>${ic('chevron-right')}</button></div><div class="week">${week}</div></div>${plate(st)}</div>
   <dl class="sums"><div><dt>Eaten</dt><dd>${fmt(st.eaten)}</dd></div><div><dt>Target</dt><dd>${fmt(pl.target)}</dd></div><button class="stat" data-do="burn"><dt>Burn needed <span class="what" aria-hidden="true">?</span></dt><dd>${fmt(base.burn + dayGoal(day))}</dd></button></dl>
   <div class="verdict">${verdict(day, st, pl, list)}${list.length ? `<p class="soft small">Protein ${fmt(total(list, 'p'))} g, carbs ${fmt(total(list, 'c'))} g, fat ${fmt(total(list, 'f'))} g</p>` : ''}</div>
-  ${day === today() ? questStrip() : ''}${moveCard(day)}${meals}${backupNote()}`;
+  ${day === today() ? questStrip() : ''}${moveCard(day)}${mealsHead()}${meals}${backupNote()}`;
 }
 function backupNote() {
   const days = Object.values(S.log).filter(l => l.length).length;
@@ -478,6 +478,7 @@ function cleanBackup(raw) { // only accept fields in the shape the app writes
   for (const [k, l] of Object.entries(d.picks || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.picks[k] = l.filter(e => EX[e.x] && slotOk(e.slot)).map(e => ({ x: e.x, min: N(e.min), slot: e.slot }));
   for (const [k, l] of Object.entries(d.moves || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.moves[k] = l.filter(e => EX[e.x]).map(e => ({ id: /^\w+$/.test(e.id) ? e.id : uid(), x: e.x, min: N(e.min), k: N(e.k), slot: slotOk(e.slot) ? e.slot : null }));
   const dayMap = (o, fn) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => /^\d{4}-\d\d-\d\d$/.test(k)).map(([k, x]) => [k, fn(x)]));
+  n.menu = dayMap(d.menu, o => Object.fromEntries(Object.entries(o).filter(([m, p]) => /^[0-3]$/.test(m) && idea(p.i) && p.it.every(([f]) => byId.has(f))).map(([m, p]) => [m, { i: p.i, it: p.it.map(([f, g]) => [f, N(g)]) }]))); n.nah = (d.nah || []).filter(x => idea(x));
   n.water = dayMap(d.water, x => Math.min(8, N(x))); n.wins = dayMap(d.wins, l => l.filter(x => /^[a-z]+$/.test(x)));
   if (d.me && d.me.finger) n.me = { finger: N(d.me.finger) }; n.dishes = (d.dishes || []).map(x => ({ n: T(x.n), cm: N(x.cm) }));
   n.eye = Array.isArray(o.eye) ? o.eye.filter(x => typeof x.v === 'string' && /^[\w+/=]{1300,1400}$/.test(x.v)).slice(-250).map(x => ({ f: T(x.f), v: x.v })) : null;

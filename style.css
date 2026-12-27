@@ -213,3 +213,9 @@ summary::before{content:"+";margin-right:.5rem;font-weight:700}details[open] sum
 .art{width:100%;max-height:200px}
 .res.stack,.panel{grid-auto-rows:max-content;align-content:start}
 .art{display:block;height:auto;aspect-ratio:300/170;max-height:none;max-width:19rem;margin:0 auto}
+
+.idea{display:flex;align-items:center;gap:.5rem}
+.plan .chip{background:var(--mango);color:#14213D}
+.path dt small{display:block;font-size:.875rem}.set .path dt,.stack .path dt{color:var(--ink)}
+.path.ing dt{color:var(--soft)!important}.path.ing dd{white-space:nowrap}
+.cook{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.5rem 0}.cook .step{width:15rem;grid-template-columns:50px 1fr 50px}.cook output{font-size:1rem}
