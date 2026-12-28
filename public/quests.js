@@ -32,12 +32,34 @@ function viewGoal() {
   <section class="super"><h2>Your big goal</h2>${goalCard() || '<p class="soft">Goal weights are for adults. Your target keeps your weight steady.</p>'}</section>
   ${st.length > 1 && !reached(S.goal, S.profile) ? `<section><h2>One kilo at a time</h2><p class="soft small">${nx ? `Next up: ${nx.kg} kg${nx.on ? `, about ${longDate(nx.on)}` : ''}` : ''}</p><ol class="miles">${st.map(s => `<li class="${s.d ? 'done' : s === nx ? 'next' : ''}">${ic(s.d ? 'check' : s.kg === goalKg(S.goal) ? 'trophy' : 'flag')}<span>${s.kg} kg</span><small>${s.d ? 'Reached' : s.on ? longDate(s.on) : ''}</small></li>`).join('')}</ol></section>` : ''}
   ${S.goal && !S.goal.done && !reached(S.goal, S.profile) ? '<button class="btn quiet" data-do="goal">Change goal or exercise</button>' : ''}
-  <section><h2>Weight log</h2>${w.length ? `<dl class="path">${w.map(([d, v]) => `<div><dt>${longDate(d)}</dt><dd>${v} kg</dd></div>`).join('')}</dl>` : '<p class="soft">Log your weight about once a week to see it here.</p>'}</section></div>`;
+  <section><h2>Weight log</h2>${w.length ? `<dl class="path">${w.map(([d, v]) => `<div><dt>${longDate(d)}</dt><dd>${v} kg</dd></div>`).join('')}</dl>` : '<p class="soft">Log your weight about once a week to see it here.</p>'}</section>
+  ${calendar()}</div>`;
+}
+/* ---------- calendar of good and missed days ---------- */
+let calM = null, calD = null;
+function calendar() {
+  calM ??= today().slice(0, 8) + '01'; const first = dparse(calM), len = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), t = today(), n = { good: 0, best: 0, near: 0, miss: 0, few: 0 }, oldest = [...Object.keys(S.log).filter(k => S.log[k].length), t].sort()[0].slice(0, 7);
+  let cells = '<i></i>'.repeat(first.getDay());
+  for (let i = 1; i <= len; i++) {
+    const k = calM.slice(0, 8) + pad(i); if (k > t) { cells += `<span class="future">${i}</span>`; continue; } const x = dayMark(k); if (n[x.s] !== undefined) n[x.s]++;
+    cells += `<button data-cal="${k}" class="c-${x.s}${k === t ? ' now' : ''}" aria-pressed="${k === calD}" aria-label="${longDate(k)}, ${MARK[x.s][1]}"><b>${i}</b><em aria-hidden="true">${MARK[x.s][0]}</em></button>`;
+  }
+  const sel = calD && dayMark(calD), done = n.good + n.best, tot = done + n.near + n.miss, m = aim(), rule = m === 'lose' ? 'you ate your target or less, without skipping meals' : m === 'gain' ? 'you reached your target or ate more' : 'you ate close to your target';
+  return `<section id="cal"><h2>Your days</h2><div class="calbox"><div class="date"><button data-cal="-" aria-label="Previous month" ${calM.slice(0, 7) <= oldest ? 'disabled' : ''}>${ic('chevron-left')}</button><h3>${first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3><button data-cal="+" aria-label="Next month" ${calM.slice(0, 7) >= t.slice(0, 7) ? 'disabled' : ''}>${ic('chevron-right')}</button></div>
+  <div class="cal"><small>S</small><small>M</small><small>T</small><small>W</small><small>T</small><small>F</small><small>S</small>${cells}</div>
+  <p class="calsum">${tot ? `<strong>${done} good day${done === 1 ? '' : 's'}</strong> out of ${tot} this month${done === tot && tot > 2 ? '. Amazing! 🎉' : ''}` : 'Log your meals and your good days will show up here.'}</p>
+  ${sel ? `<div class="caldet c-${sel.s}" role="status"><p><strong>${MARK[sel.s][0]} ${dparse(calD).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}: ${MARK[sel.s][1].toLowerCase()}</strong></p><p>${markText(sel)}</p><p>${sel.need ? sel.ex ? `Exercise done: ${fmt(sel.got)} of ${fmt(sel.need)} calories burned.` : sel.got ? `Exercise partly done: ${fmt(sel.got)} of ${fmt(sel.need)} calories burned.` : `No exercise logged. You needed ${fmt(sel.need)} calories.` : sel.got ? `You burned ${fmt(sel.got)} calories with exercise.` : 'No exercise was needed.'}</p><button class="link" data-day="${calD}">Open this day</button></div>` : '<p class="soft small">Tap a day to see what happened.</p>'}</div>
+  <dl class="legend"><div><dt>🚀</dt><dd><strong>Great day.</strong> Food on target, and exercise done or a planned rest day.</dd></div><div><dt>🔥</dt><dd><strong>Good day.</strong> It means ${rule}.</dd></div><div><dt>🟡</dt><dd><strong>Close.</strong> Just missed the target.</dd></div><div><dt>❌</dt><dd><strong>Missed.</strong> ${m === 'gain' ? 'Well under your target.' : m === 'lose' ? 'More than 10% over your target.' : 'Far from your target.'}</dd></div><div><dt>📝</dt><dd><strong>Not enough logged.</strong> A meal may be missing. It doesn’t count against you.</dd></div></dl></section>`;
 }
 let winT;
 function checkWins() { // celebrate each quest once
   clearTimeout(winT); winT = setTimeout(() => {
-    if (!S.profile || document.querySelector('dialog[open]')) return; const k = today(), q = quests(k), had = S.wins[k] || [], neu = q.filter(x => x.d && !had.includes(x.id)), sk = streak(), bi = BADGES.findIndex(b => b[0] === sk.n), bw = 'badge' + 'abcdefg'[bi], won = bi >= 0 && sk.hit && !had.includes(bw) ? BADGES[bi] : null; if (!neu.length && !won) return;
+    if (!S.profile || document.querySelector('dialog[open]')) return; const y = shift(today(), -1), ym = dayMark(y), yw = S.wins[y] || [];
+    if (isGood(ym.s) && !yw.includes('good')) { // the day is over, so it counts
+      S.wins[y] = [...yw, 'good']; save(); const run = (() => { let n = 0; for (let d = y; isGood(dayMark(d).s); d = shift(d, -1)) n++; return n; })();
+      const d = sheet(`<div class="stack win"><div class="stamp emo hot" aria-hidden="true">${MARK[ym.s][0]}</div><h1>Yesterday was a ${ym.s === 'best' ? 'great' : 'good'} day!</h1><p>${markText(ym)} ${ym.did}</p>${run > 1 ? `<p><strong>${run} good days in a row.</strong> Keep it going!</p>` : ''}<button class="btn" id="ok">Let’s do it again</button></div>`, 'Good day'); $('#ok', d).onclick = () => d.close(); confetti(d); return;
+    }
+    const k = today(), q = quests(k), had = S.wins[k] || [], neu = q.filter(x => x.d && !had.includes(x.id)), sk = streak(), bi = BADGES.findIndex(b => b[0] === sk.n), bw = 'badge' + 'abcdefg'[bi], won = bi >= 0 && sk.hit && !had.includes(bw) ? BADGES[bi] : null; if (!neu.length && !won) return;
     const all = q.every(x => x.d) && !had.includes('all'); S.wins[k] = [...had, ...neu.map(x => x.id), ...(all ? ['all'] : []), ...(won ? [bw] : [])]; save(); render();
     if (navigator.vibrate) try { navigator.vibrate(all ? [80, 60, 80, 60, 200] : 60); } catch (e) { /* optional */ }
     if (won && bi > 0) { const d = sheet(`<div class="stack win"><div class="stamp emo" aria-hidden="true">${won[1]}</div><h1>New badge: ${won[2]}!</h1><p>You’ve exercised ${days(won[0])} in a row.${all ? ' And today is a perfect day, with every quest done.' : ''}</p>${BADGES[bi + 1] ? `<p class="soft">Next: ${BADGES[bi + 1][1]} ${BADGES[bi + 1][2]} at ${BADGES[bi + 1][0]} days.</p>` : ''}<button class="btn" id="ok">Keep going!</button></div>`, 'New badge'); $('#ok', d).onclick = () => d.close(); confetti(d); }

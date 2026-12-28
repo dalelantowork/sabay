@@ -252,6 +252,28 @@ const dayBook = k => book()[k] || { owe: 0, miss: 0, need: needOn(k), extra: 0, 
 const earned = k => dayBook(k).earned;
 const allow = k => planFor(k).target + earned(k); // what you can eat that day
 const ask = k => losing() || (k < today() && needOn(k)) ? dayBook(k).need + dayBook(k).extra : dayGoal(k); // what to burn that day
+/* ---------- was it a good day? ---------- */
+const aim = () => { const g = S.goal, p = S.profile; if (g) return g.done || reached(g, p) ? 'keep' : g.up ? 'gain' : 'lose'; const x = plan(p); return x.target < x.burn - 20 ? 'lose' : 'keep'; };
+const aimOn = k => (k < today() && S.plan[k] && S.plan[k].m) || aim();
+const LOW = .8; // less than this usually means a meal wasn't logged, and eating very little isn't a win
+function dayMark(k) { // -> { s: 'none' | 'open' | 'few' | 'good' | 'best' | 'near' | 'miss', ... }
+  const es = entries(k), ate = Math.round(total(es)), can = Math.round(allow(k)), m = aimOn(k), r = ate / can, got = Math.round(moved(k)), need = Math.round(needOn(k)), now = k === today(), out = { ate, can, m, got, need };
+  const rest = !need && m === 'lose' && !!S.move && k >= S.move.start, ex = need ? got >= need * .95 : rest || doneList(k).filter(e => EX[e.x].met).reduce((a, e) => a + e.min, 0) >= 10; out.ex = ex; out.did = ex && (!rest || got > 0) ? 'You did your exercise too.' : ex ? 'It was also a planned rest day.' : '';
+  if (!es.length) return { ...out, s: 'none' };
+  if (now && [0, 1, 2].some(i => !es.some(e => e.m === i)) && !(m !== 'gain' && ate > can)) return { ...out, s: 'open' }; // today isn't over
+  const good = m === 'lose' ? r >= LOW && r <= 1.02 : m === 'gain' ? r >= .95 : r >= .9 && r <= 1.1;
+  if (good) return { ...out, s: ex ? 'best' : 'good' };
+  if (m === 'gain' ? r < .6 : r < LOW) return { ...out, s: now ? 'open' : 'few' };
+  return { ...out, s: (m === 'lose' ? r <= 1.1 : m === 'gain' ? r >= .85 : r >= .8 && r <= 1.2) ? 'near' : 'miss' };
+}
+const MARK = { best: ['🚀', 'Great day'], good: ['🔥', 'Good day'], near: ['🟡', 'Close'], miss: ['❌', 'Missed'], few: ['📝', 'Not enough logged'], open: ['', 'Still going'], none: ['', 'Nothing logged'] };
+const isGood = s => s === 'good' || s === 'best';
+function markText(x) {
+  const d = Math.abs(x.ate - x.can), over = x.ate > x.can, eat = `You ate ${fmt(x.ate)} of ${fmt(x.can)} calories`;
+  if (x.s === 'none') return 'No food was logged on this day.'; if (x.s === 'few') return `${eat}. That’s very low, so a meal may be missing. Add it if you forgot one.`; if (x.s === 'open') return `${eat} so far. The day isn’t finished yet.`;
+  if (isGood(x.s)) return x.m === 'lose' ? over ? `${eat}, right on target.` : `${eat}, so you stayed within your target.` : x.m === 'gain' ? `${eat}, enough to gain weight.` : `${eat}, which keeps your weight steady.`;
+  return `${eat}. That’s ${fmt(d)} ${over ? 'over' : 'under'} your target. ${x.s === 'near' ? 'So close!' : 'One day won’t undo your progress.'}`;
+}
 const planFor = k => (k !== today() && S.plan[k]) || plan(S.profile);
 const entries = k => S.log[k] || [];
 const total = (list, m = 'k') => list.reduce((a, e) => a + e[m], 0);
@@ -320,11 +342,13 @@ function verdict(k, st, pl, list) {
   if (!list.length) return isToday ? '<p class="soft">Nothing logged yet. Tap + to add your first food.</p>' : '<p class="soft">Nothing logged this day.</p>';
   const up = S.goal && S.goal.up && !S.goal.done;
   if (isToday) {
+    const mk = dayMark(k); if (isGood(mk.s)) return `<div class="goodday ${mk.s}"><span aria-hidden="true">${MARK[mk.s][0]}</span><p><strong>${mk.s === 'best' ? 'Great day so far!' : 'Good day so far!'}</strong> ${markText(mk)} Finish like this to keep it.</p></div>`;
     if (st.s === 'in') return '<p><strong class="good">You’re on target today.</strong></p>';
     if (st.s === 'over') return up ? '<p><strong class="over">A bit more than planned.</strong> That’s fine while you’re gaining.</p>' : '<p><strong class="over">Over for today.</strong> One day won’t undo your progress. Exercise adds more room.</p>';
     const gap = planFor(k).burn + Math.max(needOn(k), moved(k)) - allow(k);
     return up && gap < 0 ? `<p class="soft">Finish your calories today to gain. That’s about ${fmt(-gap)} more than you burn.</p>` : gap > 0 ? `<p class="soft">Eat up to your target${needOn(k) ? ' and do today’s exercise' : ''} for a deficit of about ${fmt(gap)}.</p>` : '';
   }
+  const mk = dayMark(k); if (isGood(mk.s)) return `<div class="goodday ${mk.s}"><span aria-hidden="true">${MARK[mk.s][0]}</span><p><strong>${mk.s === 'best' ? 'Great day!' : 'Good day!'}</strong> ${markText(mk)} ${mk.did}</p></div>`;
   const d = Math.abs(diff) < 50 ? 'You ate about as much as you burned.' : diff > 0 ? `Deficit of about ${fmt(Math.round(diff / 10) * 10)} calories.` : `Surplus of about ${fmt(Math.round(-diff / 10) * 10)} calories.`;
   if (st.eaten < 0.6 * st.target) return '<p class="soft">This looks low. Add anything you missed.</p>';
   return `<p>${st.s === 'in' ? '<strong class="good">On target.</strong> ' : ''}${d}</p>`;
@@ -336,8 +360,8 @@ function viewToday() {
   const base = planFor(day), pl = { ...base, burn: base.burn + moved(day) }, list = entries(day), st = status(day), end = day > shift(today(), -7) ? today() : shift(day, 3);
   let week = '';
   for (let i = 6; i >= 0; i--) {
-    const k = shift(end, -i), s = status(k);
-    week += `<button data-day="${k}" ${k === day ? 'aria-current="date"' : ''} aria-label="${dayName(k)}, ${s.s === 'none' ? 'nothing logged' : fmt(s.eaten) + ' calories'}"><span>${dparse(k).toLocaleDateString('en-US', { weekday: 'short' })}</span><svg viewBox="0 0 36 36" aria-hidden="true">${ring(s, 15.5, 4, 36)}<text x="18" y="22.5" text-anchor="middle">${dparse(k).getDate()}</text></svg></button>`;
+    const k = shift(end, -i), s = status(k), mk = dayMark(k).s, win = isGood(mk);
+    week += `<button data-day="${k}" class="${win ? 'lit' + (mk === 'best' ? ' best' : '') : ''}" ${k === day ? 'aria-current="date"' : ''} aria-label="${dayName(k)}, ${s.s === 'none' ? 'nothing logged' : fmt(s.eaten) + ' calories'}${win ? ', ' + MARK[mk][1].toLowerCase() : ''}"><span>${dparse(k).toLocaleDateString('en-US', { weekday: 'short' })}</span><span class="orb">${win ? `<i class="flame" aria-hidden="true">${MARK[mk][0]}</i>` : ''}<svg viewBox="0 0 36 36" aria-hidden="true">${ring(s, 15.5, 4, 36)}<text x="18" y="22.5" text-anchor="middle">${dparse(k).getDate()}</text></svg></span></button>`;
   }
   const prev = shift(day, -1);
   const meals = MEALS.map((m, mi) => {
@@ -539,7 +563,7 @@ function openFood(f, entry) {
   };
 }
 function remember(id) { S.recent = [id, ...S.recent.filter(x => x !== id)].slice(0, 30); }
-function stamp(k) { if (k === today() || !S.plan[k]) { const { burn, target } = plan(S.profile); S.plan[k] = { burn, target, need: needOn(k) }; } }
+function stamp(k) { if (k === today() || !S.plan[k]) { const { burn, target } = plan(S.profile); S.plan[k] = { burn, target, need: needOn(k), m: aim() }; } }
 
 function openCreate(base, entry) {
   const own = base && S.foods.find(f => f.i === base.i), u = base ? base.u[0] : null, s = u ? u[1] / 100 : 1, r = x => base ? Math.round(x * s * 10) / 10 : '';
@@ -582,7 +606,7 @@ function cleanBackup(raw) { // only accept fields in the shape the app writes
   const F = f => ({ i: T(f.i), n: T(f.n), s: ['c', 'r', 'l', 'u', 'a', 'f'].includes(f.s) ? f.s : 'c', k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), u: f.u.map(u => [T(u[0]), N(u[1])]), x: f.x ? 1 : undefined, from: f.from ? T(f.from) : undefined });
   if (d.profile) { const p = d.profile; if (!ACT[p.act] || !GOAL[p.goal] || !FLOOR[p.sex]) throw 0; n.profile = { sex: p.sex, born: N(p.born), kg: N(p.kg), cm: N(p.cm), unit: p.unit === 'ft' ? 'ft' : 'cm', act: p.act, goal: p.goal }; }
   for (const [k, list] of Object.entries(d.log)) { if (!/^\d{4}-\d\d-\d\d$/.test(k)) throw 0; n.log[k] = list.map(e => ({ id: /^\w+$/.test(e.id) ? e.id : uid(), fid: T(e.fid), n: T(e.n), unit: T(e.unit), gram: !!e.gram, q: N(e.q), m: [0, 1, 2, 3].includes(e.m) ? e.m : 3, k: N(e.k), p: N(e.p), c: N(e.c), f: N(e.f), src: e.src ? F(e.src) : undefined })); }
-  for (const [k, p] of Object.entries(d.plan || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.plan[k] = { burn: N(p.burn), target: N(p.target), need: p.need === undefined ? undefined : N(p.need) };
+  for (const [k, p] of Object.entries(d.plan || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.plan[k] = { burn: N(p.burn), target: N(p.target), need: p.need === undefined ? undefined : N(p.need), m: MODES[p.m] ? p.m : undefined };
   for (const [k, w] of Object.entries(d.weights || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.weights[k] = N(w);
   if (d.goal) { const g = d.goal, D = x => { if (x !== null && !/^\d{4}-\d\d-\d\d$/.test(x)) throw 0; return x; }; n.goal = { steps: g.steps.slice(0, 2).map(x => ({ kg: N(x.kg), mo: N(x.mo) })), at: 0, from: N(g.from), start: D(g.start), due: D(g.due), target: N(g.target), done: g.done ? true : undefined, up: g.up ? true : undefined, plus: g.up ? Math.min(GAIN[1], N(g.plus || 300)) : undefined }; if (!n.goal.steps.length) throw 0; }
   if (d.move) { const m = d.move, ok = o => Object.fromEntries(Object.entries(o || {}).filter(([k, x]) => /^[\d-]+:\d$/.test(k) && EX[x])); if (!['low', 'mix', 'str'].includes(m.style) || !/^\d{4}-\d\d-\d\d$/.test(m.start)) throw 0; n.move = { style: m.style, T: Math.max(15, Math.min(60, five(N(m.T)))), add: Math.min(15, N(m.add || 0)), start: m.start, fresh: /^\d{4}-\d\d-\d\d$/.test(m.fresh) ? m.fresh : undefined, pref: ok(m.pref), swap: ok(m.swap), week: Object.fromEntries(Object.entries(m.week || {}).filter(([k, l]) => /^[0-6]$/.test(k) && l.length && l.every(x => EX[x]))) }; }
@@ -636,7 +660,8 @@ document.addEventListener('click', e => {
   else if (t.more) { const [x, m] = t.more.split('|'); addPick(x, +m); }
   else if (t.move) { const [k, sl, x, m] = t.move.split('|'); openMove(k, sl === '' ? null : +sl, x, +m); }
   else if (t.tick) { const [k, sl, x, m, id] = t.tick.split('|'); tick(k, sl === '' ? null : +sl, x, +m, id); }
-  else if (t.day) { day = t.day; render(); }
+  else if (t.cal) { if (t.cal === '-' || t.cal === '+') { calM = shift(calM.slice(0, 8) + '15', t.cal === '-' ? -30 : 30).slice(0, 8) + '01'; calD = null; } else calD = t.cal; const c = $('#cal'); if (c) c.outerHTML = calendar(); }
+  else if (t.day) { day = t.day; if (tab !== 'today') go('today'); else render(); }
   else if (t.addto) openSearch(+t.addto);
   else if (t.food) openFood(food(t.food));
   else if (t.editfood) openCreate(food(t.editfood));
