@@ -18,7 +18,7 @@ const today = () => dkey(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- saved data ---------- */
-const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today(), goal: null, weights: {}, move: null, moves: {}, picks: {}, me: {}, dishes: [], water: {}, wins: {}, menu: {}, nah: [] });
+const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today(), goal: null, weights: {}, move: null, moves: {}, picks: {}, me: {}, dishes: [], water: {}, wins: {}, menu: {}, nah: [], known: [] });
 let S = load(), day = today(), lastToday = today(), tab = 'today';
 
 function load() {
@@ -26,7 +26,7 @@ function load() {
   return blank();
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
+  try { localStorage.setItem(KEY, JSON.stringify(S)); queueSync(); return true; }
   catch (e) { toast('This phone could not save that. Free up some space and try again.'); return false; }
 }
 addEventListener('storage', e => { if (e.key === KEY) { S = load(); render(); } });
@@ -290,7 +290,7 @@ function viewToday() {
 function backupNote() {
   const days = Object.values(S.log).filter(l => l.length).length;
   const since = S.backup ? (Date.now() - S.backup) / 864e5 : 99;
-  if (days < 3 || since < 7) return '';
+  if (me || days < 3 || since < 7) return '';
   return `<div class="note"><p>${S.backup ? 'It’s been a week since your last backup.' : 'Your log is only on this phone. Save a backup so you don’t lose it.'}</p><div class="acts"><button class="link" data-do="backup">Save backup</button></div></div>`;
 }
 
@@ -332,25 +332,26 @@ function readProfile(form) {
   return { sex: r('sex'), born: new Date().getFullYear() - age, kg, cm: Math.round(cm * 10) / 10, unit: ft ? 'ft' : 'cm', act: r('act'), goal: S.profile ? S.profile.goal : 'keep' };
 }
 function viewSetup() {
-  return `<div class="pad stack" style="padding-top:calc(2rem + env(safe-area-inset-top))"><div><h1>Let’s work out your daily target</h1><p class="soft" style="margin-top:.5rem">This stays on your phone.</p></div>${profileForm(null, true)}<button class="link" data-do="restore">I have a backup to restore</button></div>`;
+  return `<div class="pad stack" style="padding-top:calc(2rem + env(safe-area-inset-top))"><div><h1>Let’s work out your daily target</h1><p class="soft" style="margin-top:.5rem">${me ? 'It’s saved to your account.' : 'This stays on your phone.'}</p></div>${profileForm(null, true)}<button class="link" data-do="restore">I have a backup to restore</button></div>`;
 }
 
 /* ---------- settings ---------- */
 function viewSettings() {
   const pl = plan(S.profile), p = S.profile;
   return `<div class="pad set"><h1>Settings</h1>
+  ${accountCard()}
   <section><h2>Your target</h2><p>${fmt(pl.target)} calories a day. You burn about ${fmt(pl.burn)}.</p>${pl.why ? `<p class="soft">${pl.why}</p>` : ''}<p class="soft">${p.kg} kg, ${ACT[p.act][1].toLowerCase()}, goal: ${S.goal ? (S.goal.done ? 'stay at this weight' : goalKg(S.goal) + ' kg') : GOAL[p.goal][1].toLowerCase()}. Log your weight about once a week so the numbers stay right.</p><button class="btn quiet" data-do="goal">${S.goal ? 'Change goal' : 'Set a goal'}</button><button class="btn quiet" data-do="profile">Edit details</button></section>
-  <section><h2>Backup</h2><p class="soft">${S.backup ? 'Last saved ' + new Date(S.backup).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + '.' : 'Never saved.'} Your log lives only on this phone, so keep a copy in Files, Drive or a chat with yourself.</p><button class="btn" data-do="backup">Save backup</button><button class="btn quiet" data-do="restore">Restore backup</button></section>
+  <section><h2>Backup</h2><p class="soft">${S.backup ? 'Last saved ' + new Date(S.backup).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + '.' : 'Never saved.'} ${me ? 'Your account already saves everything. This is an extra copy you can keep.' : 'Your log lives only on this phone, so keep a copy in Files, Drive or a chat with yourself.'}</p><button class="btn" data-do="backup">Save backup</button><button class="btn quiet" data-do="restore">Restore backup</button></section>
   <section><h2>Your foods</h2>${S.foods.length ? '<div>' + S.foods.map(f => `<button class="row" data-editfood="${esc(f.i)}"><span>${esc(f.n)}<small>${esc(f.u[0][0])}</small></span><b>${fmt(f.k)}</b></button>`).join('') + '</div>' : '<p class="soft">Foods you create or change show up here.</p>'}<button class="btn quiet" data-do="newfood">Create a food</button></section>
-  <section><h2>Where the numbers come from</h2><p class="soft">Basic foods use the USDA nutrient database. Filipino dishes are estimates worked out from typical recipes. Packaged foods and Jollibee use published labels; Jollibee figures are from its US menu, so Philippine servings may differ. If a label in your hand says something else, trust the label.</p><p class="soft">Burn needed is what your body burns by itself plus your exercise for the day. Exercise calories use standard activity values and count only what you burn above resting. They’re estimates too.</p><p class="soft">Photo recognition uses Google’s AIY food model, changed to run on your phone. It suggests, you confirm.</p></section>
-  <section><h2>Start over</h2><button class="btn risk" data-do="wipe">Delete everything on this phone</button></section></div>`;
+  <section><h2>Where the numbers come from</h2><p class="soft">Basic foods use the USDA nutrient database. Filipino dishes are estimates worked out from typical recipes. Packaged foods and Jollibee use published labels; Jollibee figures are from its US menu, so Philippine servings may differ. If a label in your hand says something else, trust the label.</p><p class="soft">Burn needed is what your body burns by itself plus your exercise for the day. Exercise calories use standard activity values and count only what you burn above resting. They’re estimates too.</p><p class="soft">When you type what you ate, an AI reads it, matches it to this list, and works out anything that’s missing. Your text is sent to the server for that.</p></section>
+  <section><h2>Start over</h2><button class="btn risk" data-do="wipe">${me ? 'Delete my account and data' : 'Delete everything on this phone'}</button></section></div>`;
 }
 
 /* ---------- render ---------- */
 function render() {
   const v = $('#view'), nav = $('#tabs');
   nav.hidden = !S.profile;
-  if (!S.profile) { v.innerHTML = !standalone && !skipInstall ? viewInstall() : viewSetup(); return; }
+  if (!S.profile) { v.innerHTML = !standalone && !skipInstall ? viewInstall() : needsGate() ? viewGate() : viewSetup(); return; }
   v.innerHTML = ({ settings: viewSettings, move: viewMove, goal: viewGoal, today: viewToday })[tab]();
   checkWins();
   nav.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
@@ -376,20 +377,20 @@ let addMeal = 0;
 const guessMeal = () => { const h = new Date().getHours(); return h < 4 ? 3 : h < 10.5 ? 0 : h < 15 ? 1 : h < 18 ? 3 : h < 22 ? 2 : 3; };
 const foodRow = f => { const u = f.u[0], k = f.k * u[1] / 100; return `<button class="row" data-food="${esc(f.i)}"><span>${esc(f.n)}<small>1 ${esc(u[0].replace(/^(1|100 g)$/, '$1')).replace(/^100 g$/, '100 g')}${f.s === 'r' ? ', estimate' : ''}</small></span><b>${fmt(k)}</b></button>`.replace('<small>1 100 g', '<small>100 g').replace(/<small>1 (\d)/, '<small>$1').replace(/<small>1 (half|third|quarter) /, '<small>$1 '); };
 function openSearch(meal) {
-  addMeal = meal; const d = $('#search');
-  d.innerHTML = `<div class="bar"><button class="camb" data-photo="${meal}" aria-label="Use a photo">${ic('camera')}</button><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search food" aria-label="Search food"><button class="link" data-do="closesearch">Close</button></div><div class="res"></div>`;
+  addMeal = meal; Q = null; const d = $('#search');
+  d.innerHTML = `<div class="bar"><h1>What did you eat?</h1><button class="link" data-do="closesearch">Close</button></div><div class="askbox"><textarea id="q" rows="2" maxlength="400" enterkeyhint="go" autocomplete="off" spellcheck="false" placeholder="1 bowl of lomi and 2 tacos" aria-label="What did you eat?"></textarea><button class="btn" data-ask="go">Work out the calories</button></div><div class="res"></div>`;
   d.showModal(); results('');
-  $('#q').oninput = e => results(e.target.value);
+  const q = $('#q'); q.oninput = () => { Q = null; results(q.value); }; q.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); askGo(); } };
 }
 function results(q) {
   const box = $('#search .res'); let h = '';
   if (!q.trim()) {
     const rec = S.recent.map(food).filter(Boolean).slice(0, 12), starters = ['rice', 'chickenadobo', 'porksinigang', 'friedegg', 'pandesal', 'nes3in1', 'luckyme', 'cjthigh', 'mango', 'banana'].map(food);
-    h = `<button class="btn photo-btn" data-photo="${addMeal}">${ic('camera')} Take a photo of your food</button><h2>${rec.length ? 'Recent' : 'Common foods'}</h2>` + (rec.length ? rec : starters).map(foodRow).join('');
+    h = `${knownRows()}<h2>${rec.length ? 'Recent' : 'Common foods'}</h2>` + (rec.length ? rec : starters).map(foodRow).join('');
   } else {
-    const { main, more } = find(q);
+    const part = cut(q).pop() || q, plain = part.replace(/\b(\d+(\.\d+)?\s*(g|grams?|ml|kg)?|a|an|one|two|three|cups?|bowls?|servings?|orders?|pieces?|pcs?|slices?|glass(es)?|cans?|packs?|of|ng|na|some|half)\b/gi, ' ').trim(), { main, more } = find(plain || part);
     h = main.map(foodRow).join('') + (more.length ? `<h2>${main.length ? 'More from the USDA list' : 'From the USDA list'}</h2>` + more.map(foodRow).join('') : '');
-    if (!h) h = `<p style="margin-top:1.25rem">No match for “${esc(q.trim())}”. Try another spelling, or create it using the label.</p>`;
+    h = h ? '<h2>Or pick one from the list</h2>' + h : '<p class="soft" style="margin-top:1.25rem">Not in the food list. Tap the button above and the app will work it out.</p>';
   }
   box.innerHTML = h + `<button class="btn quiet" style="margin-top:1.25rem" data-do="newfood">Create a food</button>`; box.scrollTop = 0;
 }
@@ -397,7 +398,7 @@ function openFood(f, entry) {
   const units = f.u.map(u => ({ n: u[0], g: u[1] })); if (!f.x) units.push({ n: 'grams', g: 1, gram: true });
   let ui = 0, q = 1;
   if (entry) { ui = entry.gram ? units.length - 1 : Math.max(0, units.findIndex(u => u.n === entry.unit)); q = entry.q; }
-  const src = f.s === 'r' ? 'Estimate from a typical recipe.' : f.s === 'l' ? 'From the published label or menu.' : f.s === 'c' ? 'Your own food.' : 'From the USDA database.';
+  const src = f.s === 'r' ? 'Estimate from a typical recipe.' : f.s === 'l' ? 'From the published label or menu.' : f.s === 'c' ? 'Your own food.' : f.s === 'a' ? 'Worked out by AI from what you typed.' : 'From the USDA database.';
   const meal = entry ? entry.m : addMeal;
   const d = sheet(`<form class="stack" id="ff" novalidate><div><h1 style="font-size:1.5rem">${esc(f.n)}</h1><p class="soft small">${src} ${f.n === 'Water' ? '' : `<button type="button" class="link" data-tweak>${f.s === 'c' ? 'Edit it' : 'Change the numbers'}</button>`}</p></div>
   <div><div class="big"><b id="fk"></b><span>calories</span></div><p class="soft small" id="fm"></p></div>
@@ -455,7 +456,7 @@ function openCreate(base, entry) {
 
 /* ---------- backup ---------- */
 async function backup() {
-  const name = `sabay-backup-${today()}.txt`, text = JSON.stringify({ app: 'sabay', saved: new Date().toISOString(), data: { ...S, backup: Date.now() }, eye: eyes().map(({ f, v }) => ({ f, v })) });
+  const name = `sabay-backup-${today()}.txt`, text = JSON.stringify({ app: 'sabay', saved: new Date().toISOString(), data: { ...S, backup: Date.now() } });
   const file = new File([text], name, { type: 'text/plain' });
   if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
     try { await navigator.share({ files: [file], title: name }); }
@@ -467,7 +468,7 @@ function download(file) { const a = document.createElement('a'); a.href = URL.cr
 function cleanBackup(raw) { // only accept fields in the shape the app writes
   const o = JSON.parse(raw); if (!o || o.app !== 'sabay' || !o.data || o.data.v !== 1) throw 0;
   const d = o.data, n = blank(), N = x => { if (typeof x !== 'number' || !isFinite(x) || x < 0) throw 0; return x; }, T = x => { if (typeof x !== 'string') throw 0; return x.slice(0, 120); };
-  const F = f => ({ i: T(f.i), n: T(f.n), s: ['c', 'r', 'l', 'u'].includes(f.s) ? f.s : 'c', k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), u: f.u.map(u => [T(u[0]), N(u[1])]), x: f.x ? 1 : undefined, from: f.from ? T(f.from) : undefined });
+  const F = f => ({ i: T(f.i), n: T(f.n), s: ['c', 'r', 'l', 'u', 'a'].includes(f.s) ? f.s : 'c', k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), u: f.u.map(u => [T(u[0]), N(u[1])]), x: f.x ? 1 : undefined, from: f.from ? T(f.from) : undefined });
   if (d.profile) { const p = d.profile; if (!ACT[p.act] || !GOAL[p.goal] || !FLOOR[p.sex]) throw 0; n.profile = { sex: p.sex, born: N(p.born), kg: N(p.kg), cm: N(p.cm), unit: p.unit === 'ft' ? 'ft' : 'cm', act: p.act, goal: p.goal }; }
   for (const [k, list] of Object.entries(d.log)) { if (!/^\d{4}-\d\d-\d\d$/.test(k)) throw 0; n.log[k] = list.map(e => ({ id: /^\w+$/.test(e.id) ? e.id : uid(), fid: T(e.fid), n: T(e.n), unit: T(e.unit), gram: !!e.gram, q: N(e.q), m: [0, 1, 2, 3].includes(e.m) ? e.m : 3, k: N(e.k), p: N(e.p), c: N(e.c), f: N(e.f), src: e.src ? F(e.src) : undefined })); }
   for (const [k, p] of Object.entries(d.plan || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.plan[k] = { burn: N(p.burn), target: N(p.target) };
@@ -481,7 +482,7 @@ function cleanBackup(raw) { // only accept fields in the shape the app writes
   n.menu = dayMap(d.menu, o => Object.fromEntries(Object.entries(o).filter(([m, p]) => /^[0-3]$/.test(m) && idea(p.i) && p.it.every(([f]) => byId.has(f))).map(([m, p]) => [m, { i: p.i, it: p.it.map(([f, g]) => [f, N(g)]) }]))); n.nah = (d.nah || []).filter(x => idea(x));
   n.water = dayMap(d.water, x => Math.min(8, N(x))); n.wins = dayMap(d.wins, l => l.filter(x => /^[a-z]+$/.test(x)));
   if (d.me && d.me.finger) n.me = { finger: N(d.me.finger) }; n.dishes = (d.dishes || []).map(x => ({ n: T(x.n), cm: N(x.cm) }));
-  n.eye = Array.isArray(o.eye) ? o.eye.filter(x => typeof x.v === 'string' && /^[\w+/=]{1300,1400}$/.test(x.v)).slice(-250).map(x => ({ f: T(x.f), v: x.v })) : null;
+  n.known = (d.known || []).slice(0, 40).map(x => ({ k: T(x.k), t: T(x.t), items: x.items.map(i => ({ name: T(i.name), amount: T(i.amount || ''), g: N(i.g), said: !!i.said, id: T(i.id || ''), k: N(i.k), p: N(i.p), c: N(i.c), f: N(i.f), x: i.x ? 1 : undefined, lo: N(i.lo || 0), hi: N(i.hi || 0), sizes: (i.sizes || []).slice(0, 3).map(([l, g]) => [T(l), N(g)]), why: T(i.why || ''), src: { kind: T(i.src.kind), t: i.src.t ? T(i.src.t) : undefined, u: typeof i.src.u === 'string' && /^https:\/\//.test(i.src.u) ? i.src.u.slice(0, 500) : undefined } })) }));
   n.foods = (d.foods || []).map(F); n.recent = (d.recent || []).map(T); n.backup = d.backup || null;
   return n;
 }
@@ -491,7 +492,7 @@ function restore() {
     const file = i.files[0]; if (!file) return; let n;
     try { n = cleanBackup(await file.text()); } catch (e) { toast('That isn’t a Sabay backup. Choose a file named sabay-backup.'); return; }
     const days = Object.values(n.log).filter(l => l.length).length, now = Object.values(S.log).filter(l => l.length).length;
-    const use = () => { const old = S, ey = n.eye; delete n.eye; S = n; if (ey) { seen = ey; try { localStorage.setItem(EYE, JSON.stringify(ey)); } catch (e) { /* recognition memory is optional */ } } if (!save()) { S = old; return; } skipInstall = true; $('#sheet').close(); day = today(); go('today'); toast('Backup restored'); };
+    const use = () => { const old = S; S = n; if (!save()) { S = old; return; } skipInstall = true; $('#sheet').close(); day = today(); go('today'); toast('Backup restored'); };
     if (!now) return use();
     const d = sheet(`<div class="stack"><h1 style="font-size:1.5rem">Replace what’s on this phone?</h1><p>The backup has ${days} logged ${days === 1 ? 'day' : 'days'}. It will replace the ${now} on this phone.</p><button class="btn" id="yes">Replace with backup</button><button class="btn quiet" id="no">Keep current log</button></div>`, 'Restore backup');
     $('#yes', d).onclick = use; $('#no', d).onclick = () => d.close();
@@ -521,10 +522,8 @@ const DO = {
   closesearch() { $('#search').close(); },
   newfood() { openCreate(null); },
   profile() { sheet(`<h1 style="font-size:1.5rem;margin-bottom:1.25rem">Your details</h1>${profileForm(S.profile, false)}`, 'Your details'); },
-  wipe() {
-    const d = sheet('<div class="stack"><h1 style="font-size:1.5rem">Delete everything?</h1><p>Your log, foods and details will be erased from this phone. Only a backup can bring them back.</p><button class="btn risk" id="yes">Delete everything</button><button class="btn" id="no">Keep my log</button></div>', 'Delete everything');
-    $('#yes', d).onclick = () => { S = blank(); seen = []; try { localStorage.removeItem(EYE); } catch (e) { /* nothing to remove */ } save(); skipInstall = true; d.close(); go('today'); }; $('#no', d).onclick = () => d.close();
-  }
+  wipe: wipeAll, logout, relog() { openGate('login'); }, signup() { openGate('signup'); },
+  solo() { noAccount = true; try { localStorage.setItem('sabay.solo', '1'); } catch (e) { /* asks again next time */ } render(); scrollTo(0, 0); }
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const t = b.dataset;

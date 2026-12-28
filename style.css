@@ -219,3 +219,17 @@ summary::before{content:"+";margin-right:.5rem;font-weight:700}details[open] sum
 .path dt small{display:block;font-size:.875rem}.set .path dt,.stack .path dt{color:var(--ink)}
 .path.ing dt{color:var(--soft)!important}.path.ing dd{white-space:nowrap}
 .cook{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.5rem 0}.cook .step{width:15rem;grid-template-columns:50px 1fr 50px}.cook output{font-size:1rem}
+
+.askbox{padding:1rem 1.25rem;background:var(--card);border-bottom:1px solid var(--line);display:grid;gap:.75rem}
+textarea{width:100%;font:inherit;font-size:1.125rem;color:inherit;border:1.5px solid var(--line);border-radius:12px;background:var(--page);padding:.75rem .875rem;resize:none;display:block}
+textarea:focus{outline:0;border-color:var(--cobalt)}
+.item{padding:1rem 0;border-bottom:1px solid var(--line);display:grid;gap:.5rem}
+.res .item h2{margin:0;flex:1}.ihead{display:flex;gap:1rem;align-items:baseline}.ihead b{font-size:1.25rem}
+.item a{color:var(--cobalt)}.item .link{justify-self:start}
+.fix{margin-top:1.5rem}.fix label{font-weight:600;display:block;margin-bottom:.375rem}.fix div{display:grid;grid-template-columns:1fr auto;gap:.5rem}.fix .btn{width:auto}
+.busy{display:grid;justify-items:center;gap:1rem;text-align:center;padding:3rem 1rem}
+.busy i{width:64px;height:64px;border-radius:50%;border:9px solid var(--track);border-top-color:var(--cobalt);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.code{font-size:1.25rem;font-weight:700;letter-spacing:.04em;text-align:center;background:var(--tint);border-radius:12px;padding:1rem .5rem;user-select:all;overflow-wrap:anywhere}
+.gate .plate{width:min(52vw,12rem);margin-top:.5rem}.gate .plate b{font-size:2rem}
+.addall{margin-top:1rem;position:sticky;bottom:.75rem;z-index:1;box-shadow:0 0 0 .75rem var(--page)}

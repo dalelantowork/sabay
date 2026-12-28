@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
 <title>Sabay</title>
 <meta name="description" content="A simple offline calorie tracker for two.">
 <meta name="theme-color" content="#FFD566" media="(prefers-color-scheme: light)">
@@ -26,13 +26,14 @@
   <button data-tab="settings"><span data-ic="settings"></span>Settings</button>
 </nav>
 <dialog id="search" aria-label="Add food"></dialog>
-<dialog id="snap" aria-label="Photo of your food"></dialog>
 <dialog id="sheet"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>Sabay needs JavaScript turned on.</noscript>
 <script src="foods.js"></script>
 <script src="move.js"></script>
-<script src="cam.js"></script>
+<script src="quests.js"></script>
+<script src="cloud.js"></script>
+<script src="ask.js"></script>
 <script src="meals.js"></script>
 <script src="app.js"></script>
 </body>
