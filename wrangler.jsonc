@@ -1,0 +1,14 @@
+{
+  // Cloudflare reads this file every time you push to GitHub. It sets up everything by itself.
+  "name": "sabay",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // The database is created on the first deploy. Updates never erase it.
+  "d1_databases": [{ "binding": "DB", "database_name": "sabay-db" }],
+  "ai": { "binding": "AI" },
+  // How many people can create an account.
+  "vars": { "MAX_USERS": "4" },
+  // Keeps the optional TAVILY_KEY you add in the dashboard.
+  "keep_vars": true
+}
