@@ -23,7 +23,8 @@ const setup = db => ready ??= db.batch([
   'CREATE TABLE IF NOT EXISTS portions (k TEXT NOT NULL, uid TEXT NOT NULL, g INTEGER NOT NULL, t INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS conf (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS push (endpoint TEXT PRIMARY KEY, uid TEXT NOT NULL, tz INTEGER NOT NULL, site TEXT NOT NULL)'
-].map(s => db.prepare(s))).catch(e => { ready = null; throw e; });
+].map(s => db.prepare(s))).then(() => db.prepare("ALTER TABLE users ADD COLUMN type TEXT CHECK (type IN ('lose', 'keep', 'gain'))").run().catch(() => {})) // lose, keep or gain. Fails quietly once it's there
+ .catch(e => { ready = null; throw e; });
 
 /* ---------- accounts ---------- */
 // The app stretches the password before sending it (PBKDF2, 600,000 rounds), so the real one never leaves the phone.
@@ -31,7 +32,7 @@ const nameOk = n => typeof n === 'string' && /^[a-z0-9_.-]{3,24}$/i.test(n), key
 const cookie = (t, age) => ({ 'set-cookie': `sabay=${t}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}` });
 async function whoami(req, db) {
   const t = (req.headers.get('cookie') || '').match(/(?:^|; )sabay=([0-9a-f]{64})/); if (!t) return null; const h = await sha(t[1]);
-  const u = await db.prepare('SELECT u.id, u.shown, u.rev, s.seen FROM sessions s JOIN users u ON u.id = s.uid WHERE s.h = ? AND s.seen > ?').bind(h, now() - YEAR).first(); if (!u) return null;
+  const u = await db.prepare('SELECT u.id, u.shown, u.rev, u.type, s.seen FROM sessions s JOIN users u ON u.id = s.uid WHERE s.h = ? AND s.seen > ?').bind(h, now() - YEAR).first(); if (!u) return null;
   if (now() - u.seen > 604800) await db.prepare('UPDATE sessions SET seen = ? WHERE h = ?').bind(now(), h).run();
   return { ...u, h, t: t[1] };
 }
@@ -63,6 +64,7 @@ async function account(what, b, req, env) {
 /* ---------- saved data, in small pieces: one per day plus one for settings ---------- */
 const keyName = k => typeof k === 'string' && /^(core|d:\d{4}-\d\d-\d\d)$/.test(k);
 async function sync(b, u, db) {
+  if (['lose', 'keep', 'gain'].includes(b.type) && b.type !== u.type) await db.prepare('UPDATE users SET type = ? WHERE id = ?').bind(b.type, u.id).run();
   const since = Number.isInteger(b.since) && b.since >= 0 && b.since <= u.rev ? b.since : 0, put = Array.isArray(b.put) ? b.put : [];
   if (put.length > 500 || put.some(p => !p || !keyName(p.k) || typeof p.v !== 'string' || p.v.length > 300000)) return fail('That data doesn’t look right.');
   const got = (await db.prepare('SELECT k, v, rev FROM chunks WHERE uid = ? AND rev > ? ORDER BY rev').bind(u.id, since).all()).results, newer = new Set(got.map(g => g.k)), ok = put.filter(p => !newer.has(p.k));
@@ -188,7 +190,10 @@ const pushHost = u => { try { const x = new URL(u); return x.protocol === 'https
 async function nudge(db, uid, tz, at) { // what to say right now, or null when there's nothing to nudge about
   const local = new Date(at + tz * 60000), hour = local.getUTCHours(), r = await db.prepare('SELECT v FROM chunks WHERE uid = ? AND k = ?').bind(uid, 'd:' + local.toISOString().slice(0, 10)).first(); let d = {}; try { d = JSON.parse(r?.v || '{}'); } catch { /* start of day */ }
   const got = Array.isArray(d.coins) ? d.coins : [], w = Number(d.water) || 0, due = Object.entries(HOURS).filter(([h]) => hour >= +h).pop()?.[1] || 0; if (got.includes('all')) return null;
-  if (w < due) return { t: 'Water time! 💧', b: `You’ve had ${w} of 8 glasses. Your pet wants you to take a sip.` }; const left = [['burn', 'exercise'], ['water', 'water'], ['food', 'eating well']].filter(([i]) => !got.includes(i)).map(x => x[1]);
+  if (w < due) return { t: 'Water time! 💧', b: `You’ve had ${w} of 8 glasses. Your pet wants you to take a sip.` };
+  const type = (await db.prepare('SELECT type FROM users WHERE id = ?').bind(uid).first())?.type;
+  if (type === 'gain' && hour >= 13 && hour < 19 && !got.includes('food')) return { t: 'Snack time! 🍌', b: 'A little more food now makes today’s goal easier. Your pet is having a snack too.' };
+  const left = [['burn', 'exercise'], ['water', 'water'], ['food', 'eating well']].filter(([i]) => !got.includes(i)).map(x => x[1]);
   if (hour >= 19) return { t: `${3 - left.length} of 3 quests done`, b: `Still open: ${left.join(' and ')}. Finish all three for 100 FitCoins.` }; return null;
 }
 async function remind(env, at) {

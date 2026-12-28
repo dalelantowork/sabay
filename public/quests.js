@@ -4,11 +4,11 @@ const protein = () => five(1.2 * S.profile.kg);
 const EVENING = 18; // food is judged after dinner, not in the middle of the day
 function quests(k) { // the three daily quests. d = finished now, ok = finished or already rewarded
   const es = entries(k), pl = planFor(k), can = allow(k), ate = total(es), got = moved(k), now = k === today(), m = aimOn(k), need = needOn(k), w = S.water[k] || 0, min = doneList(k).reduce((a, e) => a + e.min, 0), rest = !need && m === 'lose' && !!S.move;
-  const late = !now || new Date().getHours() >= EVENING || es.some(e => e.m === 2), lo = m === 'gain' ? can * .95 : m === 'lose' ? pl.target * LOW : Math.min(can * .9, pl.target), hi = m === 'gain' ? Infinity : can * (m === 'lose' ? 1.02 : 1.1), inr = ate >= lo && ate <= hi, plan0 = planned(k).filter(e => EX[e.x].met).map(e => `${EX[e.x].n} ${e.min} min`).join(', ');
+  const late = !now || new Date().getHours() >= EVENING || es.some(e => e.m === 2), lo = m === 'gain' ? can * .95 : m === 'lose' ? enough(pl.target, m) : Math.min(can * .9, pl.target), hi = m === 'gain' ? Infinity : can * (m === 'lose' ? 1.02 : 1.1), inr = ate >= lo && ate <= hi, plan0 = planned(k).filter(e => EX[e.x].met).map(e => `${EX[e.x].n} ${e.min} min`).join(', ');
   const q = [need ? { id: 'burn', name: 'Exercise', i: 'flame', t: `Exercise: burn ${fmt(need)} calories`, s: got >= need * .95 ? `${fmt(got)} burned 🎉` : got ? `${fmt(got)} so far, ${fmt(need - got)} to go` : plan0, short: `${fmt(got)} of ${fmt(need)}`, p: got / need, d: got >= need * .95, a: 'pick' }
     : { id: 'burn', name: rest ? 'Rest day' : 'Exercise', i: rest ? 'stretching' : 'activity', t: rest ? 'Rest day: stretch for 10 minutes' : 'Exercise for 10 minutes', s: min >= 10 ? `${min} minutes done 🎉` : m === 'gain' ? 'A little helps you build muscle' : rest ? 'Easy movement counts too' : 'Any exercise counts', short: `${min} of 10 min`, p: min / 10, d: min >= 10, a: 'pick' },
     { id: 'water', name: 'Water', i: 'droplet', t: 'Drink 8 glasses of water', s: `${w} of 8`, short: `${w} of 8 glasses`, p: w / 8, d: w >= 8, a: 'water' },
-    { id: 'food', name: 'Eat well', i: 'tools-kitchen-2', t: m === 'gain' ? `Eat ${fmt(can)} calories or more` : m === 'lose' ? `Stay within ${fmt(can)} calories` : `Eat about ${fmt(can)} calories`, s: ate > hi ? `${fmt(ate)} eaten, over for today. Tomorrow is a fresh start.` : ate >= lo ? late || m === 'gain' ? `${fmt(ate)} eaten, right where you want to be` : `${fmt(ate)} eaten, on track. Checks off after dinner or 6 PM` : `${fmt(ate)} eaten. ${m === 'gain' ? `${fmt(can - ate)} to go` : `Eat at least ${fmt(lo)} so you have enough energy`}`, short: `${fmt(ate)} of ${fmt(can)}`, p: ate / lo, d: inr && (m === 'gain' || late) }];
+    { id: 'food', name: 'Eat well', i: 'tools-kitchen-2', t: m === 'gain' ? `Eat ${fmt(can)} calories or more` : m === 'lose' ? `Stay within ${fmt(can)} calories` : `Eat about ${fmt(can)} calories`, s: ate > hi ? `${fmt(ate)} eaten, over for today. Tomorrow is a fresh start.` : ate >= lo ? late || m === 'gain' ? m === 'lose' && ate <= can ? `${fmt(ate)} eaten, under your target. Well done!` : `${fmt(ate)} eaten, right where you want to be` : `${fmt(ate)} eaten, on track. Checks off after dinner or 6 PM` : `${fmt(ate)} eaten. ${m === 'gain' ? `${fmt(can - ate)} to go` : `Log ${fmt(lo - ate)} more to finish. Very low days aren’t healthy`}`, short: `${fmt(ate)} of ${fmt(can)}`, p: ate / lo, d: inr && (m === 'gain' || late), tip: ate > hi ? 'You’re over target, but tomorrow is a fresh start.' : ate >= lo ? 'You’re under target! This checks off after dinner or 6 PM.' : ate ? `Eat ${fmt(lo - ate)} more to finish today’s food quest.` : '' }];
   const had = paid(k); return q.map(x => ({ ...x, had: had.includes(x.id), ok: x.d || had.includes(x.id) }));
 }
 function weighQuest(k = today()) { // once a week, separate from the daily three
@@ -56,7 +56,7 @@ function calendar() {
 let winT;
 function checkWins() { // reward each finished quest once, then celebrate
   clearTimeout(winT); winT = setTimeout(() => {
-    if (!S.profile || document.querySelector('dialog[open]')) return; if (eggTime()) { openEgg(); return; } const y = shift(today(), -1), late = award(y, quests(y)), ym = dayMark(y), yw = S.wins[y] || []; // yesterday, now that it's over
+    if (!S.profile || document.querySelector('dialog[open]')) return; if (eggTime()) { openEgg(); return; } if (secondEgg() && !secondSeen && !eggSeen && !self.DEMO) { openSecond(); return; } const y = shift(today(), -1), late = award(y, quests(y)), ym = dayMark(y), yw = S.wins[y] || []; // yesterday, now that it's over
     if (late) { save(); render(); }
     if (isGood(ym.s) && !yw.includes('good')) {
       S.wins[y] = [...yw, 'good']; save(); const run = (() => { let n = 0; for (let d = y; isGood(dayMark(d).s); d = shift(d, -1)) n++; return n; })();
@@ -74,6 +74,6 @@ function checkWins() { // reward each finished quest once, then celebrate
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-quest]'); if (!b) return; const a = b.dataset.quest;
-  if (a === 'pick') openPick(); else if (a === 'weigh') openWeigh(); else if (a === 'food') openSearch(guessMeal());
-  else if (a === 'water') { const k = today(); if ((S.water[k] || 0) >= 8) return; S.water[k] = (S.water[k] || 0) + 1; save(); render(); if (S.water[k] < 8) toast(`💧 ${S.water[k]} of 8 glasses`, 'Undo', () => { S.water[k] = Math.max(0, (S.water[k] || 0) - 1); save(); render(); }); }
+  if (a === 'pick') openAdd(today()); else if (a === 'weigh') openWeigh(); else if (a === 'food') openSearch(guessMeal());
+  else if (a === 'water') { const k = today(); if ((S.water[k] || 0) >= 8) return; S.water[k] = (S.water[k] || 0) + 1; save(); render(); react('eat'); if (S.water[k] < 8) toast(`💧 ${S.water[k]} of 8 glasses`, 'Undo', () => { S.water[k] = Math.max(0, (S.water[k] || 0) - 1); save(); render(); }); }
 });

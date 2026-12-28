@@ -16,7 +16,7 @@ const DAYS = ['log', 'plan', 'moves', 'picks', 'water', 'wins', 'menu', 'weights
 const isEmpty = x => x == null || (Array.isArray(x) ? !x.length : typeof x === 'object' && !Object.keys(x).length);
 function split(s) {
   const o = { core: JSON.stringify(Object.fromEntries(CORE.map(k => [k, s[k]]))) }, d = {};
-  for (const f of DAYS) for (const [k, v] of Object.entries(s[f] || {})) if (!isEmpty(v)) (d[k] ??= {})[f] = v; for (const [k, v] of Object.entries(d)) o['d:' + k] = JSON.stringify(v); return o;
+  for (const f of DAYS) for (const [k, v] of Object.entries(s[f] || {})) if (!isEmpty(v) || (f === 'picks' && v)) (d[k] ??= {})[f] = v; for (const [k, v] of Object.entries(d)) o['d:' + k] = JSON.stringify(v); return o;
 }
 function join(o) {
   const s = { v: 1, ...JSON.parse(o.core || '{}') }; for (const f of DAYS) s[f] = {};
@@ -28,8 +28,9 @@ function mixDay(mine, theirs) { // both phones changed the same day: keep every 
   if (a.coins && b.coins) o.coins = [...new Set([...a.coins, ...b.coins])];
   if (a.wins && b.wins) o.wins = [...new Set([...a.wins, ...b.wins])]; if (a.water || b.water) o.water = Math.max(a.water || 0, b.water || 0); return JSON.stringify(o);
 }
+function petOf(a, b, o) { const w = b.pet && (b.second || !a.second) ? b : a.pet ? a : b; return { pet: w.pet, alt: w.alt, second: w.second, name: a.pet === b.pet && !w.second === !o.second ? o.name : w.name }; }
 function mixCore(mine, theirs, keep) { // things bought on either phone are never lost
-  const a = JSON.parse(mine), b = JSON.parse(theirs), o = keep === 'mine' ? a : b, g = a.game && b.game; if (g) o.game = { ...o.game, start: a.game.start < b.game.start ? a.game.start : b.game.start, own: [...new Set([...a.game.own, ...b.game.own])], pet: b.game.pet || a.game.pet, name: b.game.pet && a.game.pet !== b.game.pet ? b.game.name : o.game.name }; return JSON.stringify(o);
+  const a = JSON.parse(mine), b = JSON.parse(theirs), o = keep === 'mine' ? a : b, g = a.game && b.game; if (g) o.game = { ...o.game, start: a.game.start < b.game.start ? a.game.start : b.game.start, own: [...new Set([...a.game.own, ...b.game.own])], ...petOf(a.game, b.game, o.game) }; return JSON.stringify(o);
 }
 function take(pieces) { const n = cleanBackup(JSON.stringify({ app: 'sabay', data: join(pieces) })); n.backup = S.backup; n.started = S.started; S = n; localStorage.setItem(KEY, JSON.stringify(S)); }
 
@@ -40,7 +41,7 @@ async function syncNow() {
   try {
     for (let turn = 0; turn < 4 && me; turn++) {
       const mine = split(S), put = Object.entries(mine).filter(([k, v]) => me.h[k] !== print(v)).map(([k, v]) => ({ k, v })); for (const k of Object.keys(me.h)) if (!(k in mine) && k !== 'core' && me.h[k] !== print('{}')) put.push({ k, v: '{}' });
-      const r = await api('sync', { since: me.since, put: put.slice(0, 400) }); if (!me) return;
+      const r = await api('sync', { since: me.since, put: put.slice(0, 400), type: S.profile ? S.profile.type : undefined }); if (!me) return;
       for (const p of put) if (r.saved.includes(p.k)) me.h[p.k] = print(p.v);
       if (r.got.length) {
         const cur = split(S); let dirty = false;

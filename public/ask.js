@@ -44,7 +44,7 @@ function saveAsk() {
   }
   S.log[k] = [...entries(k), ...add]; if (!Q.simple) S.known = [{ v: 2, k: phrase(Q.text), t: Q.text.slice(0, 120), items: Q.items.map(({ g0, ref, unit, q, ...i }) => ({ ...i, lo: g0 ? Math.round(i.lo * i.g / g0) : i.lo, hi: g0 ? Math.round(i.hi * i.g / g0) : i.hi })) }, ...S.known.filter(x => x.k !== phrase(Q.text))].slice(0, 40);
   if (me && !Q.known) { const l = Q.items.filter(i => i.ref && !i.said && !i.x && i.q > 0).map(i => ({ ref: i.ref, unit: i.unit || '', g: Math.round(i.g / i.q) })); if (l.length) api('learn', { items: l }).catch(() => {}); }
-  stamp(k); if (!save()) return; const t = total(add), m = MEALS[addMeal].toLowerCase(); Q = null; $('#search').close(); go('today'); toast(`Added ${fmt(t)} calories to ${m}`, 'Undo', () => { const ids = add.map(e => e.id); S.log[k] = S.log[k].filter(e => !ids.includes(e.id)); save(); render(); });
+  stamp(k); if (!save()) return; const t = total(add), m = MEALS[addMeal].toLowerCase(); Q = null; $('#search').close(); go('today'); react('eat'); toast(`Added ${fmt(t)} calories to ${m}`, 'Undo', () => { const ids = add.map(e => e.id); S.log[k] = S.log[k].filter(e => !ids.includes(e.id)); save(); render(); });
 }
 const knownRows = () => (S.known = S.known.filter(x => x.v === 2)).length ? `<h2>Say it again</h2>${S.known.slice(0, 4).map((x, n) => `<button class="row" data-known="${n}"><span>${esc(x.t)}<small>${x.items.map(i => esc(i.name)).join(', ')}</small></span><b>${fmt(x.items.reduce((a, i) => a + kOf(i), 0))}</b></button>`).join('')}` : '';
 document.addEventListener('click', e => {

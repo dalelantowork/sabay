@@ -30,14 +30,14 @@ function petSays(q, n) {
   const w = S.water[today()] || 0, h = new Date().getHours(), left = q.filter(x => !x.ok);
   if (!S.game.pet) return ['Your egg is wobbling! Tap it to hatch. 🥚', 'hatch'];
   if (n === 3) return ['All quests done! You’re amazing. 💙', '']; if (!left.length) return ['', ''];
-  if (!q[1].ok && w < waterDue()) return [`Water time! 💧 You’ve had ${w} of 8 glasses.`, 'thirst']; if (left.length === 1) return [`Just one more: ${left[0].name.toLowerCase()}!`, ''];
+  if (!q[1].ok && w < waterDue()) return [`Water time! 💧 You’ve had ${w} of 8 glasses.`, 'thirst']; if (left.length === 1 && left[0].tip) return [left[0].tip, '']; if (left.length === 1) return [`Just one more: ${left[0].name.toLowerCase()}!`, ''];
   return [h < 11 ? 'Good morning! Ready for today’s quests?' : h < 18 ? 'We’ve got this. One quest at a time.' : 'Still time to finish today’s quests!', ''];
 }
 function questCard() {
   const q = quests(today()), n = q.filter(x => x.ok).length, done = n === 3, [say, mood] = petSays(q, n);
   return `<section class="qcard ${done ? 'alldone' : ''} ${mood}" aria-label="Today’s quests"><header><button data-tab="goal"><h2>Today’s quests</h2><span class="qn">${n}/3 completed</span></button><button data-do="pet" class="purse" aria-label="${fmt(coins())} FitCoins. Open pet shop">${coin(coins())}</button></header>
   <div class="qprog" role="img" aria-label="${n} of 3 quests completed">${q.map(x => `<i class="${x.ok ? 'on' : ''}"><b style="width:${x.ok ? 100 : Math.min(96, Math.round(x.p * 100))}%"></b></i>`).join('')}</div>
-  <div class="qpet"><button data-do="pet" aria-label="${S.game.pet ? esc(petName()) + ', your pet. Open pet and shop' : 'Your egg is ready to hatch'}">${petArt({ happy: done })}</button><p class="bubble">${say}</p>${done ? `<span class="sticker" role="img" aria-label="Today’s sticker">${stickerFor(today())}</span>` : ''}</div>
+  ${S.game.pet ? `<div class="qsay"><p>${say}</p>${done ? `<span class="sticker" role="img" aria-label="Today’s sticker">${stickerFor(today())}</span>` : ''}</div>` : `<button class="qegg" data-do="egg">${eggArt(0)}<span>${say}</span></button>`}
   <div class="qbtns">${q.map(x => `<button data-quest="${x.a || 'food'}" class="${x.ok ? 'on' : ''}" aria-label="${x.name}: ${x.ok ? 'done' : x.short + (x.id === 'water' ? '. Tap to add a glass' : '')}"><span>${ic(x.ok ? 'check' : x.i)}</span><b>${x.name}</b><small>${x.ok ? `+${PAY} earned` : x.short}</small></button>`).join('')}</div></section>`;
 }
 
@@ -54,22 +54,8 @@ function party(k, extra, hit) {
   document.body.append(d); d.firstChild.onclick = () => d.remove(); confetti(); partyT = setTimeout(() => d.remove(), 5000);
 }
 
-/* ---------- pet and shop ---------- */
-function openPet() {
-  if (!S.game.pet) { openEgg(); return; }
-  const n = fullDays(), nx = GROWTH.find(g => g[0] > n), from = (GROWTH.filter(g => g[0] <= n).pop() || [0])[0], bal = coins(), have = owned(), qn = questsEver();
-  const d = sheet(`<div class="stack petpage"><div class="ptop"><h1 style="font-size:1.5rem">${esc(petName())}</h1>${coin(bal)}</div><div class="stage">${petArt({ happy: false })}</div>
-  <section><p>${PETS[S.game.pet][0]}. ${n ? `<strong>${days(n)}</strong> completed together, with ${qn} quests done.` : 'Finish all three quests in a day to start growing together.'} <button class="link" id="ren">Change name</button></p>${nx ? `<div class="track"><i style="width:${Math.round((n - from) / (nx[0] - from) * 100)}%"></i></div><p class="soft small">${days(nx[0] - n)} until ${esc(petName())} ${nx[1]}. Days don’t have to be in a row, and progress is never lost.</p>` : '<p class="soft small">${esc(petName())} is fully grown and golden. Thank you for taking such good care of yourself!</p>'}</section>
-  <section><h2>Pet shop</h2><p class="soft small">Just for fun. FitCoins are points in this app and can’t be bought or turned into money.</p><div class="shop">${[...SHOP, ...(have.includes('scarf') ? [GIFT] : [])].map(([i, name, price]) => { const mine = have.includes(i), on = S.game.on.includes(i); return `<div class="good-item"><div>${petArt({ days: Math.max(1, n), on: [i] })}</div><b>${name}</b>${mine ? `<button class="btn ${on ? '' : 'quiet'}" data-wear="${i}" aria-pressed="${on}">${on ? 'Take off' : i === 'bed' ? 'Use' : 'Wear'}</button>` : `<button class="btn ${bal >= price ? '' : 'quiet'}" data-buy="${i}" ${bal >= price ? '' : 'disabled'}>${coin(price)}</button><small class="soft">${bal >= price ? 'You can buy this' : `${fmt(price - bal)} more to go`}</small>`}</div>`; }).join('')}</div></section>
-  <section><h2>How to earn</h2><p class="soft">Each quest gives ${PAY} FitCoins. Finish all three for ${BONUS} more, so a full day is worth ${DAILY.length * PAY + BONUS}.</p></section></div>`, 'Your pet and shop');
-  $('#ren', d).onclick = () => openName();
-  const wear = i => { const slot = ITEM[i][3]; S.game.on = S.game.on.includes(i) ? S.game.on.filter(x => x !== i) : [...S.game.on.filter(x => ITEM[x][3] !== slot), i]; }, again = () => { const y = d.scrollTop; save(); render(); openPet(); d.scrollTop = y; };
-  d.querySelectorAll('[data-wear]').forEach(b => b.onclick = () => { wear(b.dataset.wear); again(); });
-  d.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => { const i = b.dataset.buy; if (S.game.own.includes(i) || coins() < ITEM[i][2]) return; const before = S.game.on; S.game.own = [...S.game.own, i]; wear(i); again(); confetti(d); toast(`${ITEM[i][1]} is yours!`, 'Undo', () => { S.game.own = S.game.own.filter(x => x !== i); S.game.on = before.filter(x => owned().includes(x)); save(); render(); if (d.open) openPet(); }); });
-}
-
 /* ---------- the egg: hatches once into a random pet, saved right away so closing the app can't change it ---------- */
-function luckyPet() { const ks = Object.keys(PETS), a = new Uint32Array(1), top = 4294967296 - 4294967296 % ks.length; do crypto.getRandomValues(a); while (a[0] >= top); return ks[a[0] % ks.length]; }
+function luckyPet(not) { const ks = Object.keys(PETS).filter(k => k !== not), a = new Uint32Array(1), top = 4294967296 - 4294967296 % ks.length; do crypto.getRandomValues(a); while (a[0] >= top); return ks[a[0] % ks.length]; }
 let eggSeen = false;
 function openEgg() {
   eggSeen = true; let taps = 0; const say = ['Something is moving inside. Tap the egg!', 'It’s cracking! Tap again!', 'Almost there. One more!'];
@@ -86,9 +72,24 @@ function reveal(d) {
   const [kind, name] = PETS[S.game.pet]; d.innerHTML = `<div class="stack petpage win"><h1>It’s ${/^[AEIOU]/.test(kind) ? 'an' : 'a'} ${kind.toLowerCase().replace('sarimanok', 'Sarimanok')}!</h1><div class="stage hatched">${petArt({ happy: true, days: Math.max(3, fullDays()) })}</div>${nameForm(name)}</div>`; d.scrollTop = 0; bindName(d, true); confetti(d); render();
 }
 const nameForm = name => `<form id="nf" class="stack" novalidate><div class="field"><label for="pn">Give your pet a name</label><input id="pn" maxlength="16" autocomplete="off" value="${esc(S.game.name || name)}"></div><button class="btn">Save name</button></form>`;
-function bindName(d, first) { $('#nf', d).onsubmit = e => { e.preventDefault(); const v = $('#pn', d).value.trim().slice(0, 16); S.game.name = v && v !== PETS[S.game.pet][1] ? v : ''; if (!save()) return; render(); if (first) { d.close(); toast(`Welcome, ${petName()}! 💙`); } else openPet(); }; }
+function bindName(d, first) { $('#nf', d).onsubmit = e => { e.preventDefault(); const v = $('#pn', d).value.trim().slice(0, 16); S.game.name = v && v !== PETS[S.game.pet][1] ? v : ''; if (!save()) return; render(); d.close(); toast(first ? `Welcome, ${petName()}! 💙` : `Hello, ${petName()}!`); }; }
 function openName() { bindName(sheet(`<div class="stack petpage win"><div class="stage">${petArt()}</div>${nameForm(PETS[S.game.pet][1])}</div>`, 'Pet name'), false); }
 // Show the egg once each time the app opens until it's hatched. Wait for the account first, in case it hatched on another phone.
+/* ---------- one second chance: hatch another egg, then keep one ---------- */
+const secondEgg = () => !!S.game.pet && !S.game.second;
+let secondSeen = false;
+function openSecond() {
+  secondSeen = true; if (S.game.alt) { choosePet(); return; } let taps = 0;
+  const d = sheet(`<div class="stack petpage win"><h1>A second egg appeared!</h1><p>Hatch it to meet another pet, then keep the one you like most.</p><button class="stage eggbtn" id="egg" aria-label="Tap the second egg">${eggArt(0)}</button><p id="eg" role="status">Tap the egg three times.</p><button class="link" id="keep">Keep ${esc(petName())}, no second egg</button><button class="link" id="later">Decide later</button></div>`, 'Second egg');
+  $('#later', d).onclick = () => d.close(); $('#keep', d).onclick = () => { S.game.second = true; if (!save()) return; d.close(); render(); toast(`${petName()} is so happy to stay! 💙`); };
+  $('#egg', d).onclick = e => { const b = e.currentTarget; if (taps >= 3) return; taps++; if (taps < 3) { b.innerHTML = eggArt(taps); b.firstChild.classList.add('shake'); $('#eg', d).textContent = taps === 1 ? 'It’s cracking! Tap again!' : 'One more!'; return; } b.classList.add('burst'); S.game.alt = luckyPet(S.game.pet); save(); setTimeout(() => { if (d.open) { confetti(d); choosePet(); } }, 450); };
+}
+function choosePet() {
+  const a = S.game.pet, b = S.game.alt, card = (k, name, was) => `<button class="pickpet" data-k="${k}"><span class="stage">${petArt({ kind: k, happy: true, days: Math.max(3, fullDays()), on: [] })}</span><b>${esc(name)}</b><small>${PETS[k][0]}${was ? ', your pet now' : ', new'}</small></button>`;
+  const d = sheet(`<div class="stack petpage win"><h1>Who do you want to keep?</h1><p>Pick one. The other goes to live in the wild, and you can’t change it later.</p><div class="twopets">${card(a, petName(), 1)}${card(b, PETS[b][1])}</div><button class="btn" id="go" disabled>Choose a pet</button><button class="link" id="later">Decide later</button></div>`, 'Choose your pet'); let pick = null;
+  $('#later', d).onclick = () => d.close(); d.querySelectorAll('[data-k]').forEach(x => { x.onclick = () => { pick = x.dataset.k; d.querySelectorAll('[data-k]').forEach(y => y.setAttribute('aria-pressed', y === x)); const g = $('#go', d); g.disabled = false; g.textContent = `Keep ${pick === a ? petName() : PETS[pick][1]}`; }; });
+  $('#go', d).onclick = () => { if (!pick) return; const fresh = pick !== a; S.game.pet = pick; if (fresh) S.game.name = ''; delete S.game.alt; S.game.second = true; if (!save()) return; render(); if (fresh) reveal(d); else { d.close(); confetti(); toast(`${petName()} is so happy to stay! 💙`); } };
+}
 const eggTime = () => S.profile && !S.game.pet && !eggSeen && !self.DEMO && !(me && cloudState === 'off' && navigator.onLine !== false);
 
 /* ---------- reminders, sent by the server so they arrive when the app is closed ---------- */

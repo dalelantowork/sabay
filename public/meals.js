@@ -96,7 +96,7 @@ function openIdeas(m) {
   const b = budget(day, m), left = allow(day) - total(entries(day)), d = sheet('', `${MEALS[m]} ideas`);
   const draw = () => {
     const list = options(m).filter(x => ideaTag === 'all' || x.tags.includes(ideaTag)).map(x => { const it = fit(x, b); return { x, it, k: kcalOf(it), p: protOf(it) }; }).sort((a, c) => Math.abs(a.k - b) - Math.abs(c.k - b) - (a.p - c.p) * 4);
-    d.innerHTML = `<div class="stack"><div><h1 style="font-size:1.5rem">${MEALS[m]} ideas</h1><p class="soft">${left < 150 ? 'You’ve eaten close to today’s target, so these are light options.' : `Sized to about ${fmt(b)} calories to fit your day.`}</p></div>
+    d.innerHTML = `<div class="stack"><div><h1 style="font-size:1.5rem">${MEALS[m]} ideas</h1><p class="soft">${left < 150 ? aim() === 'gain' ? 'You’ve reached today’s target. Anything more is a bonus.' : 'You’ve eaten close to today’s target, so these are light options.' : `Sized to about ${fmt(b)} calories to fit your day.`}</p></div>
     ${m === 3 ? '' : `<div class="chips">${Object.entries(TAGS).filter(([t]) => t === 'all' || options(m).some(x => x.tags.includes(t))).map(([t, n]) => `<button data-tag="${t}" aria-pressed="${t === ideaTag}">${n}</button>`).join('')}</div>`}
     <div>${list.map(o => `<button class="row" data-idea="${o.x.i}"><span>${o.x.n}<small>${o.it.map(([f, g]) => `${food(f).n.split(',')[0].toLowerCase()} ${g} g`).join(', ')}</small><small>${o.x.min} min, ${fmt(o.p)} g protein</small></span><b>${fmt(o.k)}</b></button>`).join('') || '<p class="soft">Nothing here. Try another filter.</p>'}</div>${S.nah.length ? '<button class="link" data-unhide>Show hidden ideas again</button>' : ''}</div>`;
     d.querySelectorAll('[data-tag]').forEach(e => e.onclick = () => { ideaTag = e.dataset.tag; draw(); });
@@ -133,7 +133,7 @@ function ateIdea(it, m) {
 }
 function planDay() { // try many combinations and keep a good one
   const es = entries(day), open = [0, 1, 2, 3].filter(m => !es.some(e => e.m === m)), T = allow(day), want = T - total(es), needP = protein() - total(es, 'p');
-  if (!open.length || want < 80) { toast('Today’s calories are already used up. Plan again tomorrow.'); return; }
+  if (!open.length || want < 80) { toast(aim() === 'gain' ? 'You already reached today’s target. Great job!' : 'Today’s calories are already used up. Plan again tomorrow.'); return; }
   const sh = open.reduce((a, m) => a + SHARE[m], 0), y = new Set([...entries(shift(day, -1)).map(e => e.fid)]); let best = null;
   const roll = () => { best = null; for (let n = 0; n < 250; n++) { const used = new Set(), pick = {}; let k = 0, p = 0, pen = 0; for (const m of open) { const o = options(m).filter(x => !used.has(x.i)); if (!o.length) continue; const x = o[Math.floor(Math.random() * o.length)], it = fit(x, Math.max(m === 3 ? 80 : 200, want * SHARE[m] / sh)); used.add(x.i); pick[m] = { i: x.i, it }; k += kcalOf(it); p += protOf(it); if (x.m === 1 && y.has(x.it[0][0])) pen += 60; }
     if (pick[1] && pick[2] && idea(pick[1].i).tags.some(t => ['chicken', 'fish', 'meat', 'veg'].includes(t) && idea(pick[2].i).tags.includes(t))) pen += 40;
@@ -149,9 +149,9 @@ function planDay() { // try many combinations and keep a good one
 }
 function mealExtras(m, es) { // shown under each meal on Today
   const p = menu(day)[m]; if (p && idea(p.i)) return `<div class="mrow plan"><button class="mopen" data-plan="${m}">${ic('chef-hat', 'chip')}<span>${idea(p.i).n}<small>Planned, ${fmt(kcalOf(p.it))} calories. Tap for the recipe</small></span></button><button class="tick" data-ate="${m}" aria-label="I ate ${idea(p.i).n}">${ic('check')}</button></div>`;
-  return es.length || day !== today() ? '' : `<button class="link small idea" data-ideas="${m}">${ic('bulb')}Ideas for about ${fmt(budget(day, m))} calories</button>`;
+  return es.length || day !== today() ? '' : `<button class="idea" data-ideas="${m}">${ic('bulb')}Ideas for about ${fmt(budget(day, m))} calories</button>`;
 }
-const mealsHead = () => day !== today() ? '' : `<section class="meal mealhead"><header>${ic('chef-hat')}<h2>Meals</h2>${[0, 1, 2].some(m => !entries(day).some(e => e.m === m)) ? '<button class="link" data-planday>Plan my day</button>' : ''}</header></section>`;
+const mealsHead = () => day !== today() ? '' : `<section class="meal mealhead"><header>${ic('chef-hat')}<h2>Meals</h2>${[0, 1, 2].some(m => !entries(day).some(e => e.m === m)) ? '<button class="idea" data-planday>' + ic('bulb') + 'Plan my day</button>' : ''}</header></section>`;
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const t = b.dataset;
   if (t.ideas) openIdeas(+t.ideas); else if (t.planday !== undefined) planDay();
