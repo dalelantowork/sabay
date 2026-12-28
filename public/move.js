@@ -63,7 +63,7 @@ const EX = {
     warm: 'Breathe slowly and roll your neck and shoulders.', main: 'Hold each for 30 seconds: calves against a wall, front of thighs, back of thighs, hips, chest, then a child’s pose.', cool: 'Lie down and take ten slow breaths.',
     tips: ['Don’t bounce.', 'This is your rest day, so skipping it is fine.', 'Rest is when your muscles recover.'] }
 };
-const STYLES = { low: ['Easy on the joints', 'Walking, dancing and home cardio', 'walk'], mix: ['Add some jogging', 'Shorter sessions, harder effort', 'run'], none: ['No exercise', 'Food only, so it takes longer', 'tools-kitchen-2'] };
+const STYLES = { low: ['Easy on the joints', 'Walking, dancing and home cardio', 'walk'], mix: ['Add some jogging', 'Shorter sessions, harder effort', 'run'], str: ['Build strength', 'Strength 3 days, easy walks between', 'barbell'], none: ['No exercise', 'Food only, so it takes longer', 'tools-kitchen-2'] };
 const CARDIO = Object.keys(EX).filter(x => EX[x].g === 'cardio'), STRENGTH = Object.keys(EX).filter(x => EX[x].g === 'strength');
 const five = n => Math.round(n / 5) * 5;
 const RAMP = [.5, .65, .8]; // first three weeks are shorter
@@ -78,6 +78,7 @@ function template(style, T, add = 0) { // Sunday first. add = extra brisk walkin
 function base(style, T) {
   const s = x => T >= 30 ? [[x, 20], ['walk', T - 20]] : [[x, 20]], long = five(T * 1.2);
   const jog = m => m > 45 ? [['jog', 45], ['walk', Math.max(10, five((m - 45) * 5 / 3))]] : [['jog', m]];
+  if (style === 'str') return [[['stretch', 10]], [['strA', 20], ['walk', 10]], [['walk', 20]], [['strB', 20], ['walk', 10]], [['stretch', 10]], [['strC', 20], ['walk', 10]], [['walk', 20]]];
   return style === 'mix' ? [[['stretch', 10]], jog(T), s('strA'), [['dance', T]], [['walk', T]], s('strB'), jog(T)]
     : [[['stretch', 10]], [['walk', T]], s('strA'), [['home', T]], [['walk', T]], s('strB'), [['dance', long]]];
 }
@@ -117,6 +118,24 @@ const doneFor = (k, slot) => doneList(k).find(e => e.slot === slot);
 const moved = k => doneList(k).reduce((a, e) => a + e.k, 0);
 function weekDays(k) { const d = (dparse(k).getDay() + 6) % 7, mon = shift(k, -d); return Array.from({ length: 7 }, (_, i) => shift(mon, i)); }
 const work = k => planned(k).filter(e => EX[e.x].met > 0);
+// Days in a row with the exercise done. Rest days in the plan don't break it. Without a plan, up to 2 rest days in a row are fine.
+function streak() {
+  const ks = Object.keys(S.moves).filter(k => S.moves[k].length && k <= today()).sort(); let n = 0, best = 0, gap = 0, hit = false; if (!ks.length) return { n, best, hit };
+  for (let k = ks[0]; k <= today(); k = shift(k, 1)) {
+    const inPlan = S.move && k >= S.move.start, g = (S.plan[k] && k < today() && S.plan[k].need) || (inPlan ? dayGoal(k) : 0), min = doneList(k).filter(e => EX[e.x].met).reduce((a, e) => a + e.min, 0);
+    hit = g ? moved(k) >= g * .95 : min >= 10;
+    if (hit) { n++; gap = 0; best = Math.max(best, n); } else if (k < today()) { if (g) n = 0; else if (!inPlan && ++gap > 2) n = 0; }
+  }
+  return { n, best, hit };
+}
+const BADGES = [[1, '🌱', 'Sprout'], [3, '🌿', 'Growing'], [7, '🔥', 'On fire'], [14, '⚡', 'Unstoppable'], [30, '🏅', 'Champion'], [60, '💎', 'Diamond'], [100, '👑', 'Legend']];
+const badgeAt = n => BADGES.filter(b => n >= b[0]).pop();
+function badgeCard() {
+  const s = streak(), b = badgeAt(s.n), nx = BADGES.find(x => x[0] > s.n), from = b ? b[0] : 0;
+  return `<section class="badge"><div class="btop"><div class="medal ${b ? '' : 'off'}" aria-hidden="true">${b ? b[1] : '🌱'}</div><div><h2>${b ? b[2] : 'Earn your first badge'}</h2><p class="soft">${s.n ? `${days(s.n)} in a row${s.hit ? '' : '. Exercise today to keep it going'}` : s.best ? 'Your streak ended. Start a new one today' : 'Exercise today to start a streak'}.</p></div></div>
+  ${nx ? `<div class="track"><i style="width:${Math.round((s.n - from) / (nx[0] - from) * 100)}%"></i></div><p class="soft small">${days(nx[0] - s.n)} to ${nx[1]} ${nx[2]}</p>` : '<p class="soft small">You reached the top badge. Incredible!</p>'}
+  <ol class="medals">${BADGES.map(x => `<li class="${s.best >= x[0] ? '' : 'off'}"><span aria-hidden="true">${x[1]}</span><small>${x[0]}</small></li>`).join('')}</ol><p class="soft small">${s.best ? `Best streak: ${days(s.best)}. ` : ''}The numbers are days in a row.${S.move ? ' Rest days in your plan don’t break it.' : ' Up to 2 rest days in a row are fine.'}</p></section>`;
+}
 function followed() { // share of planned exercise done in the last 7 full days, or null if it's too early to say
   if (!S.move || daysBetween(S.move.start, today()) < 7) return null;
   let p = 0, d = 0; for (let i = 1; i <= 7; i++) { const k = shift(today(), -i); p += dayGoal(k); d += moved(k); }
@@ -134,36 +153,36 @@ const extras = k => doneList(k).filter(e => e.slot == null || !planned(k).some(p
 const movesOn = (k, date) => [...planned(k), ...extras(k)].map(e => moveRow(k, e, date)).join('');
 const EXTRAS = [['stroll', 15, 'Walk after a meal'], ['dance', 10, 'Dance to 3 songs'], ['chores', 20, 'Clean the house'], ['stairs', 10, 'Climb some stairs'], ['walk', 10, 'Quick brisk walk'], ['home', 10, 'Cardio while watching TV']];
 function burnBar(k) {
-  const goal = dayGoal(k), got = moved(k); if (!goal) return '';
-  return `<div class="burnbar"><div class="track" role="img" aria-label="${fmt(got)} of ${fmt(goal)} exercise calories"><i style="width:${Math.min(100, Math.round(got / goal * 100))}%"></i></div><p class="soft small">${got >= goal * .95 ? `<strong class="good">Exercise goal done.</strong> You burned ${fmt(got)} calories.` : `${fmt(got)} of ${fmt(goal)} calories burned with exercise`}</p></div>`;
+  const goal = ask(k), got = moved(k), more = earned(k); if (!goal) return '';
+  return `<div class="burnbar"><div class="track" role="img" aria-label="${fmt(got)} of ${fmt(goal)} exercise calories"><i style="width:${Math.min(100, Math.round(got / goal * 100))}%"></i></div><p class="soft small">${got >= goal * .95 ? `<strong class="good">Exercise goal done. 🎉</strong> You burned ${fmt(got)} calories${more ? ` and can eat ${fmt(more)} more` : ''}.` : `${fmt(got)} of ${fmt(goal)} calories burned with exercise${dayBook(k).extra ? `, including ${fmt(dayBook(k).extra)} catch-up` : ''}`}</p></div>`;
 }
 function moveCard(k) {
   const now = k === today(), rows = movesOn(k); if (!now && !rows && !S.move) return '';
-  const min = [...planned(k).filter(e => !doneFor(k, e.slot)), ...doneList(k)].filter(e => EX[e.x].met).reduce((a, e) => a + e.min, 0), goal = dayGoal(k), n = daysBetween('2026-01-01', k);
+  const min = [...planned(k).filter(e => !doneFor(k, e.slot)), ...doneList(k)].filter(e => EX[e.x].met).reduce((a, e) => a + e.min, 0), goal = ask(k), n = daysBetween('2026-01-01', k);
   const ex = [0, 1, 2].map(i => EXTRAS[(n * 3 + i) % EXTRAS.length]);
-  const more = !now ? '' : min >= 90 || (goal && moved(k) > goal * 1.4) ? '<p class="soft small" style="padding-top:.75rem">That’s plenty for today. Rest well.</p>'
-    : `<details><summary>Burn a bit more</summary><div class="extras">${ex.map(([x, m, t]) => `<button data-more="${x}|${m}">${ic(EX[x].i)}<span>${t}<small>${m} min, about ${exKcal(x, m)} calories</small></span>${ic('plus')}</button>`).join('')}</div></details>`;
+  const more = !now ? '' : min >= 90 ? '<p class="soft small" style="padding-top:.75rem">That’s 90 minutes or more today, which is plenty. Rest well.</p>'
+    : `<details><summary>${losing() ? 'Burn more to earn extra food' : 'Quick ideas'}</summary><div class="extras">${ex.map(([x, m, t]) => `<button data-more="${x}|${m}">${ic(EX[x].i)}<span>${t}<small>${m} min, about ${exKcal(x, m)} calories</small></span>${ic('plus')}</button>`).join('')}</div></details>`;
   return `<section class="meal"><header>${ic('activity')}<h2>${now ? 'Today’s exercise' : 'Exercise'}</h2>${now ? `<button class="link" data-do="pick">${rows ? 'Change' : 'Choose'}</button>` : `<button class="link" data-do="extra">Add</button>`}</header>
-  ${burnBar(k)}${!goal && now ? `<p class="soft small" style="padding-top:.625rem">${S.move ? 'Rest day. Your body recovers today, but you can choose an exercise if you feel like moving.' : 'Choose what you feel like doing. Set a goal to get a plan for every day.'}</p>` : ''}${rows}${more}</section>${now ? onDate() : ''}`;
+  ${burnBar(k)}${!goal && now ? `<p class="soft small" style="padding-top:.625rem">${S.move ? 'Rest day. Your body recovers today, but you can choose an exercise if you feel like moving.' : 'Choose what you feel like doing. What you burn is added to what you can eat today.'}</p>` : ''}${rows}${more}</section>${now && !dayBook(k).owe ? onDate() : ''}`;
 }
 // Are we still heading for the goal date? If not, work out the smallest change that fixes it.
 function slip() {
   const g = S.goal, p = S.profile; if (!g || g.done || !g.due || reached(g, p)) return null;
-  const kg = nowKg(), left = daysBetween(today(), g.due), eta = daysTo(p, kg, goalKg(g), plan(p).target, S.move);
+  const kg = nowKg(), left = daysBetween(today(), g.due), eta = g.up && kg >= goalKg(g) ? 0 : daysTo(p, kg, goalKg(g), plan(p).target, S.move);
   return { kg, left, eta, late: eta - left };
 }
 function onDate() {
   const s = slip(); if (!s || s.late <= Math.max(4, s.left * .03)) return '';
-  const g = S.goal, p = S.profile, x = s.left >= 14 ? solve(p, s.kg, goalKg(g), s.left, S.move || { style: 'low', start: today() }) : null, eat = plan(p).target, T = S.move ? S.move.T + (S.move.add || 0) : 0;
-  const bits = x ? [x.T + x.add > T ? `exercise ${x.T + x.add} minutes a day${T ? ` instead of ${T}` : ''}` : '', x.eat < eat ? `eat ${fmt(x.eat)} instead of ${fmt(eat)}` : ''].filter(Boolean) : [];
+  const g = S.goal, p = S.profile, x = s.left >= 14 ? solve(p, s.kg, goalKg(g), s.left, S.move || (g.up ? null : { style: 'low', start: today() })) : null, eat = plan(p).target, T = S.move ? S.move.T + (S.move.add || 0) : 0;
+  const bits = x ? [x.T + x.add > T ? `exercise ${x.T + x.add} minutes a day${T ? ` instead of ${T}` : ''}` : '', (g.up ? x.eat > eat : x.eat < eat) ? `eat ${fmt(x.eat)} instead of ${fmt(eat)}` : ''].filter(Boolean) : [];
   const later = Number.isFinite(s.eta) ? longDate(shift(today(), s.eta)) : null, helps = bits.length && x.days < s.eta;
   return `<div class="note"><p><strong>You’re ${Number.isFinite(s.eta) ? 'about ' + (s.late < 14 ? s.late + ' days' : Math.round(s.late / 7) + ' weeks') : 'a bit'} behind ${longDate(g.due)}.</strong> That happens. ${helps ? `To ${x.ok ? 'get back on date' : `reach ${goalKg(g)} kg by about ${longDate(shift(today(), x.days))}`}, ${bits.join(' and ')}.` : 'A later date is the safe choice from here.'}</p>
   <div class="acts">${helps ? '<button class="link" data-do="catchup">Update my plan</button>' : ''}${later ? `<button class="link" data-do="later">Move date to ${longDate(shift(today(), s.eta))}</button>` : '<button class="link" data-do="goal">Change goal</button>'}</div></div>`;
 }
 function catchup() {
   const g = S.goal, s = slip(); if (!s) return; const x = solve(S.profile, s.kg, goalKg(g), s.left, S.move || { style: 'low', start: today() });
-  if (!S.move) S.move = { style: 'low', start: today(), pref: {}, swap: {}, week: {} };
-  S.move.T = x.T; S.move.add = x.add; g.target = x.eat; if (!x.ok && Number.isFinite(x.days)) g.due = shift(today(), x.days);
+  if (g.up) g.plus = x.plus; else { if (!S.move) S.move = { style: 'low', start: today(), pref: {}, swap: {}, week: {} }; S.move.T = x.T; S.move.add = x.add; S.move.fresh = today(); }
+  g.target = x.eat; if (!x.ok && Number.isFinite(x.days)) g.due = shift(today(), x.days);
   stamp(today()); if (!save()) return; render(); toast(`Plan updated. Aiming for ${longDate(g.due)}`);
 }
 function addPick(x, min) {
@@ -172,10 +191,10 @@ function addPick(x, min) {
 }
 const nextSlot = k => Math.max(-1, ...planned(k).map(e => e.slot), ...doneList(k).map(e => e.slot ?? -1)) + 1;
 function openPick() {
-  const k = today(), kept = planned(k).filter(e => doneFor(k, e.slot)), rest = !dayGoal(k), goal = rest ? typical() : dayGoal(k), left = Math.max(exKcal('walk', 10), goal - moved(k)), dn = dparse(k).toLocaleDateString('en-US', { weekday: 'long' });
+  const k = today(), kept = planned(k).filter(e => doneFor(k, e.slot)), rest = !ask(k), goal = rest ? Math.max(typical(), Math.min(dayBook(k).owe, exKcal('walk', 60))) : ask(k), left = Math.max(exKcal('walk', 10), goal - moved(k)), dn = dparse(k).toLocaleDateString('en-US', { weekday: 'long' });
   const sel = new Set(planned(k).filter(e => !doneFor(k, e.slot) && EX[e.x].met).map(e => e.x));
   const row = x => `<label class="prow">${ic(EX[x].i, 'chip')}<span>${EX[x].n}<small data-min="${x}"></small></span><input type="checkbox" value="${x}" ${sel.has(x) ? 'checked' : ''}></label>`;
-  const d = sheet(`<form id="kf" class="stack"><div><h1 style="font-size:1.5rem">What do you feel like today?</h1><p class="soft">${rest ? `It’s a rest day, so this is optional. A usual session burns about ${fmt(goal)} calories.` : `Burn about <strong>${fmt(left)}</strong> calories${moved(k) ? ' more' : ''}. Pick one, or mix a few and the time is shared.`}</p></div>
+  const d = sheet(`<form id="kf" class="stack"><div><h1 style="font-size:1.5rem">What do you feel like today?</h1><p class="soft">${rest ? `${S.move ? 'It’s a rest day, so this is optional.' : 'Pick anything you like.'} ${dayBook(k).owe ? `You owe ${fmt(dayBook(k).owe)}, so this session is about ${fmt(goal)}` : `A usual session burns about ${fmt(goal)}`} calories.` : `Burn about <strong>${fmt(left)}</strong> calories${moved(k) ? ' more' : ''}. Pick one, or mix a few and the time is shared.`}</p></div>
   <div><h2>Cardio</h2>${CARDIO.map(row).join('')}</div><div><h2>Strength</h2><p class="soft small">Twice a week helps you keep muscle.</p>${STRENGTH.map(row).join('')}</div>
   ${S.move ? `<label class="check"><input type="checkbox" id="ev"><span>Do this every ${dn}</span></label>` : ''}
   <div class="foot"><p id="ks" aria-live="polite"></p><button class="btn">Use for today</button></div></form>`, 'Choose today’s exercise');
@@ -197,13 +216,14 @@ function openPick() {
 function viewMove() {
   const k = today(), date = dparse(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const safe = '<p class="soft small">Stop and get help if you have chest pain, feel faint or can’t catch your breath. Ask a doctor before starting if you have a heart condition, an injury or are pregnant.</p>';
-  if (!S.move) return `<div class="pad set"><div><p class="soft">${date}</p><h1>Exercise</h1></div><section><p>Set a goal and choose an exercise style. You’ll get a plan for each day, with steps and videos.</p><button class="btn" data-do="goal">${S.goal ? 'Add exercise to my goal' : 'Set a goal'}</button></section>${doneList(k).length ? `<section><h2>Done today</h2><div>${movesOn(k)}</div></section>` : ''}<section><h2>Exercise guide</h2><div>${guide()}</div></section>${safe}</div>`;
+  if (!S.move) return `<div class="pad set"><div><p class="soft">${date}</p><h1>Today’s exercise</h1><p class="soft" style="margin-top:.25rem">${moved(k) ? `💪 You burned ${fmt(moved(k))} calories today. Great job!` : 'Do what you enjoy. What you burn is added to what you can eat today.'}</p></div>${timerState() ? '<button class="btn" data-do="timer">Back to your timer</button>' : ''}<div class="today">${movesOn(k)}<button class="btn" data-do="pick" style="margin-top:1rem">Choose an exercise</button></div>${badgeCard()}<section><h2>Want a plan for every day?</h2><p class="soft">Pick a style and the app chooses each day’s exercise, with steps and videos.</p><button class="btn quiet" data-do="goal">Get a weekly plan</button></section><section><h2>Exercise guide</h2><div>${guide()}</div></section>${safe}</div>`;
   const w = Math.floor(daysBetween(S.move.start, k) / 7), days = weekDays(k), all = days.flatMap(d => work(d).map(e => [d, e])), dn = all.filter(([d, e]) => doneFor(d, e.slot)).length, rest = !work(k).length;
   const t = timerState();
-  return `<div class="pad set"><div><p class="soft">${date}</p><h1>${rest ? 'Rest day' : 'Today’s exercise'}</h1><p class="soft" style="margin-top:.25rem">${w < 3 ? `Week ${w + 1} of your plan. Sessions start short and reach full length in week 4.` : `Week ${w + 1} of your plan.`}</p></div>
+  return `<div class="pad set"><div><p class="soft">${date}</p><h1>${rest ? 'Rest day' : 'Today’s exercise'}</h1><p class="soft" style="margin-top:.25rem">${w < 3 ? `Week ${w + 1} of your plan.${S.move.style === 'str' ? '' : ' Sessions start short and reach full length in week 4.'}` : `Week ${w + 1} of your plan.`}</p></div>
   ${t ? `<button class="btn" data-do="timer">Back to your timer: ${EX[t.x].n}</button>` : ''}
   <div class="today">${burnBar(k)}${movesOn(k)}<button class="btn quiet" data-do="pick" style="margin-top:1rem">${rest ? 'Choose an exercise anyway' : 'Choose something else'}</button></div>
-  <section><h2>This week</h2><div><div class="track"><i style="width:${all.length ? dn / all.length * 100 : 0}%"></i></div><p class="soft small" style="margin-top:.375rem">${all.length ? `${dn} of ${all.length} sessions done. ${dn === all.length ? 'Full week, well done!' : 'Missed one? Just carry on with the next. No need to catch up.'}` : 'Your first sessions start tomorrow.'}</p></div>
+  ${badgeCard()}
+  <section><h2>This week</h2><div><div class="track"><i style="width:${all.length ? dn / all.length * 100 : 0}%"></i></div><p class="soft small" style="margin-top:.375rem">${all.length ? `${dn} of ${all.length} sessions done. ${dn === all.length ? 'Full week, well done!' : losing() ? 'If you skip one, it’s added to the next days.' : 'Missed one? Just carry on with the next.'}` : 'Your first sessions start tomorrow.'}</p></div>
   <div>${days.map(d => d === k ? '' : movesOn(d, dparse(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))).join('')}</div></section>
   ${days[6] === k ? `<section><h2>Next week</h2><div>${weekDays(shift(k, 1)).map(d => movesOn(d, dparse(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))).join('')}</div></section>` : ''}
   <section><h2>Did something else?</h2><p class="soft">Basketball, swimming, extra walking: it all counts.</p><button class="btn quiet" data-do="extra">Log another exercise</button><button class="btn quiet" data-do="goal">Change my plan</button></section>${safe}</div>`;
@@ -241,14 +261,14 @@ function openMove(k, slot, x, min) {
   const dnb = $('#dn', s); if (dnb) dnb.onclick = () => { s.close(); logMove(k, slot, x, min, d0); };
 }
 function logMove(k, slot, x, min, old) {
-  const list = S.moves[k] = S.moves[k] || [], e = { id: old ? old.id : uid(), x, min, k: exKcal(x, min), slot };
+  const before = earned(k), list = S.moves[k] = S.moves[k] || [], e = { id: old ? old.id : uid(), x, min, k: exKcal(x, min), slot };
   if (old) list[list.indexOf(old)] = e; else list.push(e);
-  if (!save()) return; render();
-  toast(EX[x].met ? `${EX[x].n} saved, ${e.k} calories` : `${EX[x].n} saved`);
+  stamp(k); if (!save()) return; render(); const won = Math.round(earned(k) - before);
+  toast(EX[x].met ? `🔥 ${e.k} calories burned${won > 0 ? `. You can eat ${fmt(won)} more` : ''}` : `${EX[x].n} saved`);
 }
 function tick(k, slot, x, min, id) {
   if (!id) return logMove(k, slot, x, min);
-  const list = S.moves[k], at = list.findIndex(e => e.id === id), e = list[at]; list.splice(at, 1); save(); render();
+  const list = S.moves[k], at = list.findIndex(e => e.id === id), e = list[at]; list.splice(at, 1); stamp(k); save(); render();
   toast(`${EX[x].n} removed`, 'Undo', () => { list.splice(at, 0, e); save(); render(); });
 }
 

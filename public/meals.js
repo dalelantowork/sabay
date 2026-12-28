@@ -81,7 +81,7 @@ function fit(x, want) { // size the flexible parts to your calories, rice first,
 const SHARE = [.25, .33, .3, .12];
 const menu = k => S.menu[k] || {};
 function budget(k, m) { // share what's left of today between the meals still open
-  const T = planFor(k).target, es = entries(k), open = [0, 1, 2, 3].filter(i => i === m || (!es.some(e => e.m === i) && !menu(k)[i])), used = total(es) + Object.entries(menu(k)).reduce((a, [i, p]) => a + (+i === m ? 0 : kcalOf(p.it)), 0);
+  const T = allow(k), es = entries(k), open = [0, 1, 2, 3].filter(i => i === m || (!es.some(e => e.m === i) && !menu(k)[i])), used = total(es) + Object.entries(menu(k)).reduce((a, [i, p]) => a + (+i === m ? 0 : kcalOf(p.it)), 0);
   const b = (T - used) * SHARE[m] / open.reduce((a, i) => a + SHARE[i], 0); return Math.round(Math.max(m === 3 ? 80 : 250, Math.min(T * (m === 3 ? .18 : .45), b)) / 10) * 10;
 }
 const kind = m => m === 0 ? 0 : m === 3 ? 3 : 1;
@@ -93,7 +93,7 @@ const part = (f, g) => { // household measure next to the grams
 };
 let ideaTag = 'all';
 function openIdeas(m) {
-  const b = budget(day, m), left = planFor(day).target - total(entries(day)), d = sheet('', `${MEALS[m]} ideas`);
+  const b = budget(day, m), left = allow(day) - total(entries(day)), d = sheet('', `${MEALS[m]} ideas`);
   const draw = () => {
     const list = options(m).filter(x => ideaTag === 'all' || x.tags.includes(ideaTag)).map(x => { const it = fit(x, b); return { x, it, k: kcalOf(it), p: protOf(it) }; }).sort((a, c) => Math.abs(a.k - b) - Math.abs(c.k - b) - (a.p - c.p) * 4);
     d.innerHTML = `<div class="stack"><div><h1 style="font-size:1.5rem">${MEALS[m]} ideas</h1><p class="soft">${left < 150 ? 'You’ve eaten close to today’s target, so these are light options.' : `Sized to about ${fmt(b)} calories to fit your day.`}</p></div>
@@ -132,7 +132,7 @@ function ateIdea(it, m) {
   toast(`Added ${fmt(total(add))} calories to ${MEALS[m].toLowerCase()}`, 'Undo', () => { const ids = add.map(e => e.id); S.log[k] = S.log[k].filter(e => !ids.includes(e.id)); if (old) S.menu[k] = { ...menu(k), [m]: old }; save(); render(); });
 }
 function planDay() { // try many combinations and keep a good one
-  const es = entries(day), open = [0, 1, 2, 3].filter(m => !es.some(e => e.m === m)), T = planFor(day).target, want = T - total(es), needP = protein() - total(es, 'p');
+  const es = entries(day), open = [0, 1, 2, 3].filter(m => !es.some(e => e.m === m)), T = allow(day), want = T - total(es), needP = protein() - total(es, 'p');
   if (!open.length || want < 80) { toast('Today’s calories are already used up. Plan again tomorrow.'); return; }
   const sh = open.reduce((a, m) => a + SHARE[m], 0), y = new Set([...entries(shift(day, -1)).map(e => e.fid)]); let best = null;
   const roll = () => { best = null; for (let n = 0; n < 250; n++) { const used = new Set(), pick = {}; let k = 0, p = 0, pen = 0; for (const m of open) { const o = options(m).filter(x => !used.has(x.i)); if (!o.length) continue; const x = o[Math.floor(Math.random() * o.length)], it = fit(x, Math.max(m === 3 ? 80 : 200, want * SHARE[m] / sh)); used.add(x.i); pick[m] = { i: x.i, it }; k += kcalOf(it); p += protOf(it); if (x.m === 1 && y.has(x.it[0][0])) pen += 60; }
