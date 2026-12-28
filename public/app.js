@@ -265,7 +265,7 @@ function status(k) {
 /* ---------- foods ---------- */
 const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const wide = WIDE.map(w => ({ i: 'w' + w[0], n: w[1], k: w[2], p: w[3], c: w[4], f: w[5], u: w[6].length ? w[6] : [['100 g', 100]], s: 'u' }));
-const index = f => { f._n = norm(f.n); f._w = (f._n + ' ' + norm(f.a || '')).split(' '); return f; };
+const index = f => { f._n = norm(f.n); f._w = (f._n + ' ' + norm(f.a || '') + ' ' + norm((ALIAS[f.i] || []).join(' '))).split(' '); return f; };
 FOODS.forEach(index); wide.forEach(index);
 const byId = new Map([...FOODS, ...wide].map(f => [f.i, f]));
 const food = id => S.foods.find(f => f.i === id) || byId.get(id);
@@ -453,7 +453,7 @@ function viewSettings() {
   <section><h2>Your target</h2><p>${fmt(pl.target)} calories a day. You burn about ${fmt(pl.burn)}.</p>${pl.why ? `<p class="soft">${pl.why}</p>` : ''}<p class="soft">${p.kg} kg, ${ACT[p.act][1].toLowerCase()}, goal: ${S.goal ? (S.goal.done ? 'stay at this weight' : (S.goal.up ? 'gain to ' : '') + goalKg(S.goal) + ' kg') : GOAL[p.goal][1].toLowerCase()}. Log your weight about once a week so the numbers stay right.</p><button class="btn quiet" data-do="goal">${S.goal ? 'Change goal' : 'Set a goal'}</button><button class="btn quiet" data-do="profile">Edit details</button></section>
   <section><h2>Backup</h2><p class="soft">${S.backup ? 'Last saved ' + new Date(S.backup).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + '.' : 'Never saved.'} ${me ? 'Your account already saves everything. This is an extra copy you can keep.' : 'Your log lives only on this phone, so keep a copy in Files, Drive or a chat with yourself.'}</p><button class="btn" data-do="backup">Save backup</button><button class="btn quiet" data-do="restore">Restore backup</button></section>
   <section><h2>Your foods</h2>${S.foods.length ? '<div>' + S.foods.map(f => `<button class="row" data-editfood="${esc(f.i)}"><span>${esc(f.n)}<small>${esc(f.u[0][0])}</small></span><b>${fmt(f.k)}</b></button>`).join('') + '</div>' : '<p class="soft">Foods you create or change show up here.</p>'}<button class="btn quiet" data-do="newfood">Create a food</button></section>
-  <section><h2>Where the numbers come from</h2><p class="soft">Basic foods use the USDA nutrient database. Filipino dishes are estimates worked out from typical recipes. Packaged foods and Jollibee use published labels; Jollibee figures are from its US menu, so Philippine servings may differ. If a label in your hand says something else, trust the label.</p><p class="soft">Burn needed is the exercise that keeps you on your goal date. If you burn more, the extra is added to what you can eat. If you skip it, it’s owed the next day. Exercise calories use standard activity values and count only what you burn above resting. They’re estimates too.</p><p class="soft">When you type what you ate, an AI reads it, matches it to this list, and works out anything that’s missing. Your text is sent to the server for that.</p></section>
+  <section><h2>Where the numbers come from</h2><p class="soft">Filipino foods use the official food table from DOST-FNRI where it has them. Home-cooked dishes come from published recipes that give weights, so expect them to be within about 20%. Other basic foods use the USDA database. Packaged foods and Jollibee use published labels; Jollibee figures are from its US menu. If a label in your hand says something else, trust the label.</p><p class="soft">Burn needed is the exercise that keeps you on your goal date. If you burn more, the extra is added to what you can eat. If you skip it, it’s owed the next day. Exercise calories use standard activity values and count only what you burn above resting. They’re estimates too.</p><p class="soft">When you type what you ate, the app matches it to this table first, so the same words always give the same answer. If a food isn’t there, an AI works out what it’s made of, and the result is saved for everyone on this app. It also learns the portions you usually save. What you type is sent to the server for that.</p>${me ? '<button class="btn quiet" data-do="accuracy">Run the accuracy check</button>' : ''}</section>
   <section><h2>Start over</h2><button class="btn risk" data-do="wipe">${me ? 'Delete my account and data' : 'Delete everything on this phone'}</button></section></div>`;
 }
 
@@ -509,7 +509,7 @@ function openFood(f, entry) {
   const units = f.u.map(u => ({ n: u[0], g: u[1] })); if (!f.x) units.push({ n: 'grams', g: 1, gram: true });
   let ui = 0, q = 1;
   if (entry) { ui = entry.gram ? units.length - 1 : Math.max(0, units.findIndex(u => u.n === entry.unit)); q = entry.q; }
-  const src = f.s === 'r' ? 'Estimate from a typical recipe.' : f.s === 'l' ? 'From the published label or menu.' : f.s === 'c' ? 'Your own food.' : f.s === 'a' ? 'Worked out by AI from what you typed.' : 'From the USDA database.';
+  const src = f.s === 'r' ? 'Estimate from a typical recipe.' : f.s === 'l' ? 'From the published label or menu.' : f.s === 'c' ? 'Your own food.' : f.s === 'f' ? 'Official Philippine data, DOST-FNRI.' : f.s === 'a' ? 'Worked out by AI from what you typed.' : 'From the USDA database.';
   const meal = entry ? entry.m : addMeal;
   const d = sheet(`<form class="stack" id="ff" novalidate><div><h1 style="font-size:1.5rem">${esc(f.n)}</h1><p class="soft small">${src} ${f.n === 'Water' ? '' : `<button type="button" class="link" data-tweak>${f.s === 'c' ? 'Edit it' : 'Change the numbers'}</button>`}</p></div>
   <div><div class="big"><b id="fk"></b><span>calories</span></div><p class="soft small" id="fm"></p></div>
@@ -579,7 +579,7 @@ function download(file) { const a = document.createElement('a'); a.href = URL.cr
 function cleanBackup(raw) { // only accept fields in the shape the app writes
   const o = JSON.parse(raw); if (!o || o.app !== 'sabay' || !o.data || o.data.v !== 1) throw 0;
   const d = o.data, n = blank(), N = x => { if (typeof x !== 'number' || !isFinite(x) || x < 0) throw 0; return x; }, T = x => { if (typeof x !== 'string') throw 0; return x.slice(0, 120); };
-  const F = f => ({ i: T(f.i), n: T(f.n), s: ['c', 'r', 'l', 'u', 'a'].includes(f.s) ? f.s : 'c', k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), u: f.u.map(u => [T(u[0]), N(u[1])]), x: f.x ? 1 : undefined, from: f.from ? T(f.from) : undefined });
+  const F = f => ({ i: T(f.i), n: T(f.n), s: ['c', 'r', 'l', 'u', 'a', 'f'].includes(f.s) ? f.s : 'c', k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), u: f.u.map(u => [T(u[0]), N(u[1])]), x: f.x ? 1 : undefined, from: f.from ? T(f.from) : undefined });
   if (d.profile) { const p = d.profile; if (!ACT[p.act] || !GOAL[p.goal] || !FLOOR[p.sex]) throw 0; n.profile = { sex: p.sex, born: N(p.born), kg: N(p.kg), cm: N(p.cm), unit: p.unit === 'ft' ? 'ft' : 'cm', act: p.act, goal: p.goal }; }
   for (const [k, list] of Object.entries(d.log)) { if (!/^\d{4}-\d\d-\d\d$/.test(k)) throw 0; n.log[k] = list.map(e => ({ id: /^\w+$/.test(e.id) ? e.id : uid(), fid: T(e.fid), n: T(e.n), unit: T(e.unit), gram: !!e.gram, q: N(e.q), m: [0, 1, 2, 3].includes(e.m) ? e.m : 3, k: N(e.k), p: N(e.p), c: N(e.c), f: N(e.f), src: e.src ? F(e.src) : undefined })); }
   for (const [k, p] of Object.entries(d.plan || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.plan[k] = { burn: N(p.burn), target: N(p.target), need: p.need === undefined ? undefined : N(p.need) };
@@ -593,7 +593,7 @@ function cleanBackup(raw) { // only accept fields in the shape the app writes
   n.menu = dayMap(d.menu, o => Object.fromEntries(Object.entries(o).filter(([m, p]) => /^[0-3]$/.test(m) && idea(p.i) && p.it.every(([f]) => byId.has(f))).map(([m, p]) => [m, { i: p.i, it: p.it.map(([f, g]) => [f, N(g)]) }]))); n.nah = (d.nah || []).filter(x => idea(x));
   n.water = dayMap(d.water, x => Math.min(8, N(x))); n.wins = dayMap(d.wins, l => l.filter(x => /^[a-z]+$/.test(x)));
   if (d.me && d.me.finger) n.me = { finger: N(d.me.finger) }; n.dishes = (d.dishes || []).map(x => ({ n: T(x.n), cm: N(x.cm) }));
-  n.known = (d.known || []).slice(0, 40).map(x => ({ k: T(x.k), t: T(x.t), items: x.items.map(i => ({ name: T(i.name), amount: T(i.amount || ''), g: N(i.g), said: !!i.said, id: T(i.id || ''), k: N(i.k), p: N(i.p), c: N(i.c), f: N(i.f), x: i.x ? 1 : undefined, lo: N(i.lo || 0), hi: N(i.hi || 0), sizes: (i.sizes || []).slice(0, 3).map(([l, g]) => [T(l), N(g)]), why: T(i.why || ''), src: { kind: T(i.src.kind), t: i.src.t ? T(i.src.t) : undefined, u: typeof i.src.u === 'string' && /^https:\/\//.test(i.src.u) ? i.src.u.slice(0, 500) : undefined } })) }));
+  n.known = (d.known || []).slice(0, 40).map(x => ({ v: x.v === 2 ? 2 : undefined, k: T(x.k), t: T(x.t), items: x.items.map(i => ({ name: T(i.name), amount: T(i.amount || ''), g: N(i.g), said: !!i.said, id: T(i.id || ''), k: N(i.k), p: N(i.p), c: N(i.c), f: N(i.f), x: i.x ? 1 : undefined, lo: N(i.lo || 0), hi: N(i.hi || 0), sizes: (i.sizes || []).slice(0, 3).map(([l, g]) => [T(l), N(g)]), why: T(i.why || ''), src: { kind: T(i.src.kind), t: i.src.t ? T(i.src.t) : undefined, u: typeof i.src.u === 'string' && /^https:\/\//.test(i.src.u) ? i.src.u.slice(0, 500) : undefined } })) }));
   n.foods = (d.foods || []).map(F); n.recent = (d.recent || []).map(T); n.backup = d.backup || null;
   return n;
 }
@@ -624,7 +624,7 @@ const DO = {
   closesearch() { $('#search').close(); },
   newfood() { openCreate(null); },
   profile() { sheet(`<h1 style="font-size:1.5rem;margin-bottom:1.25rem">Your details</h1>${profileForm(S.profile, false)}`, 'Your details'); },
-  wipe: wipeAll, logout, relog() { openGate('login'); }, signup() { openGate('signup'); },
+  accuracy: openCheck, wipe: wipeAll, logout, relog() { openGate('login'); }, signup() { openGate('signup'); },
   solo() { noAccount = true; try { localStorage.setItem('sabay.solo', '1'); } catch (e) { /* asks again next time */ } render(); scrollTo(0, 0); }
 };
 document.addEventListener('click', e => {

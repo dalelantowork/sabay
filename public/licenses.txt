@@ -115,3 +115,5 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Filipino food data: Philippine Food Composition Tables, Food and Nutrition Research Institute, DOST (i.fnri.dost.gov.ph), via github.com/nedpals/fct-fnri-api (CC0). Used here for a private, free app.
