@@ -8,6 +8,8 @@
   "d1_databases": [{ "binding": "DB", "database_name": "sabay-db" }],
   "ai": { "binding": "AI" },
   // How many people can create an account.
+  // Checks once an hour whether someone needs a reminder.
+  "triggers": { "crons": ["0 * * * *"] },
   "vars": { "MAX_USERS": "4" },
   // Keeps the optional TAVILY_KEY you add in the dashboard.
   "keep_vars": true

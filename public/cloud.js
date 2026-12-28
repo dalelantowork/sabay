@@ -12,7 +12,7 @@ async function api(what, body, ms = 20000) {
 }
 
 /* ---------- pieces ---------- */
-const DAYS = ['log', 'plan', 'moves', 'picks', 'water', 'wins', 'menu', 'weights'], CORE = ['profile', 'goal', 'move', 'foods', 'recent', 'me', 'dishes', 'nah', 'known'];
+const DAYS = ['log', 'plan', 'moves', 'picks', 'water', 'wins', 'menu', 'weights', 'coins'], CORE = ['profile', 'goal', 'move', 'foods', 'recent', 'me', 'dishes', 'nah', 'known', 'game'];
 const isEmpty = x => x == null || (Array.isArray(x) ? !x.length : typeof x === 'object' && !Object.keys(x).length);
 function split(s) {
   const o = { core: JSON.stringify(Object.fromEntries(CORE.map(k => [k, s[k]]))) }, d = {};
@@ -25,7 +25,11 @@ function join(o) {
 function print(s) { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } return (a >>> 0).toString(36) + (b >>> 0).toString(36); }
 function mixDay(mine, theirs) { // both phones changed the same day: keep every entry from both
   const a = JSON.parse(mine), b = JSON.parse(theirs), o = { ...b, ...a }; for (const f of ['log', 'moves']) if (a[f] && b[f]) { const ids = new Set(a[f].map(e => e.id)); o[f] = [...a[f], ...b[f].filter(e => !ids.has(e.id))]; }
+  if (a.coins && b.coins) o.coins = [...new Set([...a.coins, ...b.coins])];
   if (a.wins && b.wins) o.wins = [...new Set([...a.wins, ...b.wins])]; if (a.water || b.water) o.water = Math.max(a.water || 0, b.water || 0); return JSON.stringify(o);
+}
+function mixCore(mine, theirs, keep) { // things bought on either phone are never lost
+  const a = JSON.parse(mine), b = JSON.parse(theirs), o = keep === 'mine' ? a : b, g = a.game && b.game; if (g) o.game = { ...o.game, start: a.game.start < b.game.start ? a.game.start : b.game.start, own: [...new Set([...a.game.own, ...b.game.own])], pet: b.game.pet || a.game.pet, name: b.game.pet && a.game.pet !== b.game.pet ? b.game.name : o.game.name }; return JSON.stringify(o);
 }
 function take(pieces) { const n = cleanBackup(JSON.stringify({ app: 'sabay', data: join(pieces) })); n.backup = S.backup; n.started = S.started; S = n; localStorage.setItem(KEY, JSON.stringify(S)); }
 
@@ -40,14 +44,14 @@ async function syncNow() {
       for (const p of put) if (r.saved.includes(p.k)) me.h[p.k] = print(p.v);
       if (r.got.length) {
         const cur = split(S); let dirty = false;
-        for (const { k, v } of r.got) { const local = cur[k], edited = local !== undefined && me.h[k] !== print(local); me.h[k] = print(v); if (local === v) continue; dirty = true; cur[k] = !edited ? v : k === 'core' ? local : mixDay(local, v); }
+        for (const { k, v } of r.got) { const local = cur[k], edited = local !== undefined && me.h[k] !== print(local); me.h[k] = print(v); if (local === v) continue; dirty = true; cur[k] = !edited ? v : k === 'core' ? mixCore(local, v, 'mine') : mixDay(local, v); }
         if (dirty) { take(cur); changed = true; }
       }
       me.since = r.rev; keepLink(); const left = Object.entries(split(S)).some(([k, v]) => me.h[k] !== print(v)); if (!left && put.length <= 400) break;
     }
     cloudState = 'ok';
   } catch (e) { cloudState = e.status === 401 ? 'out' : 'wait'; if (e.status === 0 || e.status >= 500) queueSync(60000); }
-  syncing = false; if (again) { again = false; queueSync(300); }
+  syncing = false; if (typeof checkWins === 'function' && S.profile && !S.game.pet) checkWins(); if (again) { again = false; queueSync(300); }
   if (changed && !document.querySelector('dialog[open]')) render(); else { const el = $('#cloudline'); if (el) el.textContent = cloudLine(); }
 }
 const cloudLine = () => cloudState === 'ok' ? 'Everything is saved to your account.' : cloudState === 'out' ? 'You’ve been logged out. Log in again to keep saving.' : cloudState === 'wait' ? 'Waiting for internet. Your changes are safe on this phone and will be saved later.' : 'Saving…';
@@ -60,7 +64,7 @@ const plainCode = c => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
 async function enter(u) { // attach this phone to an account
   const local = split(S), had = !!S.profile, other = me && me.id !== u.id; me = { id: u.id, name: u.name, since: 0, h: {} }; const r = await api('sync', { since: 0, put: [] }), o = Object.fromEntries(r.got.map(g => [g.k, g.v]));
   for (const g of r.got) me.h[g.k] = print(g.v); me.since = r.rev;
-  if (other) S = blank(); const all = { ...o }; if (!other && had) for (const [k, v] of Object.entries(local)) all[k] = k === 'core' ? o.core && JSON.parse(o.core).profile ? o.core : v : o[k] ? mixDay(v, o[k]) : v;
+  if (other) S = blank(); const all = { ...o }; if (!other && had) for (const [k, v] of Object.entries(local)) all[k] = k === 'core' ? o.core && JSON.parse(o.core).profile ? mixCore(v, o.core, 'theirs') : v : o[k] ? mixDay(v, o[k]) : v;
   if (all.core) take(all); keepLink(); cloudState = 'ok'; queueSync(100);
 }
 let gate = 'signup', noAccount = false; try { noAccount = localStorage.getItem('sabay.solo') === '1'; } catch (e) { /* ask again next time */ }
@@ -94,7 +98,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-gate
 async function logout() {
   await syncNow(); if (cloudState !== 'ok') { const d = sheet('<div class="stack"><h1 style="font-size:1.5rem">Some changes aren’t saved yet</h1><p>Connect to the internet first, so nothing is lost. If you log out now, changes made since your last save will be gone.</p><button class="btn" id="no">Stay logged in</button><button class="btn risk" id="yes">Log out anyway</button></div>', 'Log out'); $('#no', d).onclick = () => d.close(); $('#yes', d).onclick = () => { d.close(); leave(); }; return; } leave();
 }
-async function leave() { try { await api('logout', {}); } catch (e) { /* offline: the phone forgets it anyway */ } forget(); toast('Logged out'); }
+async function leave() { if (pushOn) await pushStop(true); try { await api('logout', {}); } catch (e) { /* offline: the phone forgets it anyway */ } forget(); toast('Logged out'); }
 function forget() { me = null; keepLink(); cloudState = 'off'; S = blank(); save(); gate = 'login'; noAccount = false; try { localStorage.removeItem('sabay.solo'); } catch (e) { /* fine */ } if ($('#sheet').open) $('#sheet').close(); skipInstall = true; go('today'); }
 const accountCard = () => self.DEMO ? '' : me ? `<section><h2>Account</h2><p>Logged in as <strong>${esc(me.name)}</strong></p><p class="soft" id="cloudline">${cloudLine()}</p>${cloudState === 'out' ? '<button class="btn" data-do="relog">Log in again</button>' : ''}<button class="btn quiet" data-do="logout">Log out</button></section>`
   : '<section><h2>Account</h2><p class="soft">You’re not logged in, so your data is only on this phone.</p><button class="btn" data-do="signup">Create an account</button><button class="btn quiet" data-do="relog">Log in</button></section>';
@@ -102,4 +106,4 @@ function wipeAll() {
   const d = sheet(`<div class="stack"><h1 style="font-size:1.5rem">Delete everything?</h1><p>${me ? 'Your account, log, foods and details will be erased from the server and this phone.' : 'Your log, foods and details will be erased from this phone.'} Only a backup file can bring them back.</p><button class="btn risk" id="yes">Delete everything</button><button class="btn" id="no">Keep my data</button></div>`, 'Delete everything'); $('#no', d).onclick = () => d.close();
   $('#yes', d).onclick = async () => { if (me) try { await api('erase', {}); } catch (e) { toast(e.message); return; } forget(); };
 }
-if (me && !self.DEMO) queueSync(400);
+if (me && !self.DEMO) { queueSync(400); if (pushOn) setTimeout(() => pushStart(true), 4000); } // keeps the time zone right

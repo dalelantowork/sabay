@@ -20,7 +20,9 @@ const setup = db => ready ??= db.batch([
   'CREATE TABLE IF NOT EXISTS tries (k TEXT PRIMARY KEY, n INTEGER NOT NULL, t INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS cache (k TEXT PRIMARY KEY, v TEXT NOT NULL, t INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS foods (k TEXT PRIMARY KEY, v TEXT NOT NULL, t INTEGER NOT NULL)',
-  'CREATE TABLE IF NOT EXISTS portions (k TEXT NOT NULL, uid TEXT NOT NULL, g INTEGER NOT NULL, t INTEGER NOT NULL)'
+  'CREATE TABLE IF NOT EXISTS portions (k TEXT NOT NULL, uid TEXT NOT NULL, g INTEGER NOT NULL, t INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS conf (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS push (endpoint TEXT PRIMARY KEY, uid TEXT NOT NULL, tz INTEGER NOT NULL, site TEXT NOT NULL)'
 ].map(s => db.prepare(s))).catch(e => { ready = null; throw e; });
 
 /* ---------- accounts ---------- */
@@ -174,12 +176,38 @@ async function learn(b, u, db) { // the portions someone saved
   if (ok.length) await db.batch(ok.map(x => db.prepare('INSERT INTO portions (k, uid, g, t) VALUES (?, ?, ?, ?)').bind(x.ref + '|' + x.unit, u.id, Math.round(x.g), Date.now()))); return json({});
 }
 
+/* ---------- reminders ---------- */
+const HOURS = { 10: 2, 13: 4, 16: 6, 19: 8 }; // local hour -> glasses by then
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), utf = s => new TextEncoder().encode(s);
+async function keys(db) { // made once, kept in the database
+  const get = () => db.prepare("SELECT v FROM conf WHERE k = 'vapid'").first(); let r = await get();
+  if (!r) { const p = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']); await db.prepare("INSERT OR IGNORE INTO conf (k, v) VALUES ('vapid', ?)").bind(JSON.stringify({ pub: b64(await crypto.subtle.exportKey('raw', p.publicKey)), jwk: await crypto.subtle.exportKey('jwk', p.privateKey) })).run(); r = await get(); }
+  return JSON.parse(r.v);
+}
+const pushHost = u => { try { const x = new URL(u); return x.protocol === 'https:' && !x.port && /^(fcm\.googleapis\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)*push\.services\.mozilla\.com|([a-z0-9-]+\.)*notify\.windows\.com)$/.test(x.hostname); } catch { return false; } };
+async function nudge(db, uid, tz, at) { // what to say right now, or null when there's nothing to nudge about
+  const local = new Date(at + tz * 60000), hour = local.getUTCHours(), r = await db.prepare('SELECT v FROM chunks WHERE uid = ? AND k = ?').bind(uid, 'd:' + local.toISOString().slice(0, 10)).first(); let d = {}; try { d = JSON.parse(r?.v || '{}'); } catch { /* start of day */ }
+  const got = Array.isArray(d.coins) ? d.coins : [], w = Number(d.water) || 0, due = Object.entries(HOURS).filter(([h]) => hour >= +h).pop()?.[1] || 0; if (got.includes('all')) return null;
+  if (w < due) return { t: 'Water time! 💧', b: `You’ve had ${w} of 8 glasses. Your pet wants you to take a sip.` }; const left = [['burn', 'exercise'], ['water', 'water'], ['food', 'eating well']].filter(([i]) => !got.includes(i)).map(x => x[1]);
+  if (hour >= 19) return { t: `${3 - left.length} of 3 quests done`, b: `Still open: ${left.join(' and ')}. Finish all three for 100 FitCoins.` }; return null;
+}
+async function remind(env, at) {
+  const db = env.DB, subs = (await db.prepare('SELECT endpoint, uid, tz, site FROM push').all()).results.filter(s => HOURS[new Date(at + s.tz * 60000).getUTCHours()]); if (!subs.length) return; const k = await keys(db), key = await crypto.subtle.importKey('jwk', k.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  for (const s of subs) try {
+    if (!await nudge(db, s.uid, s.tz, at)) continue; const head = b64(utf('{"typ":"JWT","alg":"ES256"}')) + '.' + b64(utf(JSON.stringify({ aud: new URL(s.endpoint).origin, exp: Math.floor(at / 1000) + 43200, sub: s.site })));
+    const jwt = head + '.' + b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, utf(head))), r = await fetch(s.endpoint, { method: 'POST', headers: { ttl: '3600', urgency: 'normal', topic: 'sabay', authorization: `vapid t=${jwt}, k=${k.pub}` } });
+    if (r.status === 404 || r.status === 410) await db.prepare('DELETE FROM push WHERE endpoint = ?').bind(s.endpoint).run(); else if (!r.ok) console.log('push', r.status);
+  } catch (e) { console.log('push', String(e)); }
+}
+
 export default {
+  async scheduled(event, env) { await setup(env.DB); await remind(env, event.scheduledTime); },
   async fetch(req, env) {
     const url = new URL(req.url), what = url.pathname.replace(/^\/api\//, ''); if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
     try {
       await setup(env.DB);
       if (what === 'me' && req.method === 'GET') { const u = await whoami(req, env.DB); return u ? json({ name: u.shown, id: u.id }, 200, cookie(u.t, YEAR)) : fail('Not signed in', 401); }
+      if (req.method === 'GET' && (what === 'push-key' || what === 'nudge')) { const u = await whoami(req, env.DB); if (!u) return fail('Not signed in', 401); if (what === 'push-key') return json({ key: (await keys(env.DB)).pub }); const s = await env.DB.prepare('SELECT tz FROM push WHERE uid = ?').bind(u.id).first(); return json(await nudge(env.DB, u.id, s?.tz || 0, Date.now()) || {}); }
       if (req.method !== 'POST') return fail('Not found', 404);
       if (req.headers.get('origin') !== url.origin || !(req.headers.get('content-type') || '').startsWith('application/json')) return fail('Not allowed', 403);
       const raw = await req.text(); if (raw.length > 4e6) return fail('Too much data', 413); let b; try { b = JSON.parse(raw); } catch { return fail('Bad request'); } if (!b || typeof b !== 'object') return fail('Bad request');
@@ -187,10 +215,12 @@ export default {
       const u = await whoami(req, env.DB); if (!u) return fail('Log in again to continue.', 401);
       if (what === 'sync') return await sync(b, u, env.DB);
       if (what === 'food') return await food(b, u, env);
+      if (what === 'push-on') { if (typeof b.endpoint !== 'string' || b.endpoint.length > 1000 || !pushHost(b.endpoint) || !Number.isInteger(b.tz) || Math.abs(b.tz) > 840) return fail('Reminders aren’t supported on this phone.'); await env.DB.batch([env.DB.prepare('INSERT OR REPLACE INTO push (endpoint, uid, tz, site) VALUES (?, ?, ?, ?)').bind(b.endpoint, u.id, b.tz, url.origin), env.DB.prepare('DELETE FROM push WHERE uid = ?1 AND rowid NOT IN (SELECT rowid FROM push WHERE uid = ?1 ORDER BY rowid DESC LIMIT 5)').bind(u.id)]); return json({}); }
+      if (what === 'push-off') { await env.DB.prepare('DELETE FROM push WHERE endpoint = ? AND uid = ?').bind(String(b.endpoint), u.id).run(); return json({}); }
       if (what === 'learn') return await learn(b, u, env.DB);
       if (what === 'old') { if (!await allow(env.DB, 'old:' + u.id, 24, 86400)) return fail('You can run this comparison once a day.', 429); try { return json({ k: await oldWay(say(b.text, 200), env) }); } catch (e) { return fail('The food assistant is busy or out of free use for today.', 503); } }
       if (what === 'logout') { await env.DB.prepare('DELETE FROM sessions WHERE h = ?').bind(u.h).run(); return json({}, 200, cookie('', 0)); }
-      if (what === 'erase') { await env.DB.batch(['DELETE FROM chunks WHERE uid = ?', 'DELETE FROM portions WHERE uid = ?', 'DELETE FROM sessions WHERE uid = ?', 'DELETE FROM users WHERE id = ?'].map(s => env.DB.prepare(s).bind(u.id))); return json({}, 200, cookie('', 0)); }
+      if (what === 'erase') { await env.DB.batch(['DELETE FROM chunks WHERE uid = ?', 'DELETE FROM portions WHERE uid = ?', 'DELETE FROM push WHERE uid = ?', 'DELETE FROM sessions WHERE uid = ?', 'DELETE FROM users WHERE id = ?'].map(s => env.DB.prepare(s).bind(u.id))); return json({}, 200, cookie('', 0)); }
       return fail('Not found', 404);
     } catch (e) { console.log(what, String(e && e.stack || e)); return fail('The server had a problem. Try again in a moment.', 500); }
   }
