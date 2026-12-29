@@ -1,6 +1,6 @@
 // Change VERSION whenever any file changes, so phones pick up the update.
-const VERSION = 'sabay-17';
-const FILES = ['./', 'style.css', 'app.js', 'move.js', 'quests.js', 'pets.js', 'pet.js', 'park.js', 'cloud.js', 'engine.js', 'ask.js', 'check.js', 'meals.js', 'foods.js', 'font.woff2', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'sabay-19';
+const FILES = ['./', 'style.css', 'app.js', 'exercises.js', 'move.js', 'fam.js', 'quests.js', 'pets.js', 'pet.js', 'park.js', 'cloud.js', 'engine.js', 'ask.js', 'check.js', 'meals.js', 'foods.js', 'font.woff2', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('sabay-') && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('message', e => { if (e.data === 'update') self.skipWaiting(); });

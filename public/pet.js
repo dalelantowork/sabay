@@ -5,6 +5,7 @@ const DAILY = ['burn', 'water', 'food'], PAY = 20, BONUS = 40;
 const SHOP = [['bow', 'Pink Bow', 200, 'head'], ['hat', 'Wizard Hat', 350, 'head'], ['bed', 'Cozy Bed', 500, 'place'], ['wings', 'Rainbow Wings', 800, 'back']];
 const GIFT = ['scarf', 'Red Scarf', 0, 'neck'], ITEM = Object.fromEntries([...SHOP, GIFT].map(x => [x[0], x]));
 const GROWTH = [[1, 'gets a first sticker'], [3, 'learns a happy dance'], [7, 'gets a red scarf'], [14, 'grows up'], [30, 'turns golden']];
+const plain = () => !!S.game.plain; // normal mode: no pets and no coins on screen. Everything earned is still kept
 const petName = () => S.game.name || (S.game.pet ? PETS[S.game.pet][1] : 'Your egg');
 const STICKERS = ['🥭', '⭐', '🌈', '🍀', '🌻', '🏝️', '🦋', '🎈', '🍉', '🌙', '🐚', '☀️', '🪁', '🌺'];
 const stickerFor = k => STICKERS[((daysBetween('2026-01-01', k) * 5) % STICKERS.length + STICKERS.length) % STICKERS.length];
@@ -28,29 +29,29 @@ const PACE = [[9, 1], [11, 3], [13, 4], [15, 5], [17, 6], [19, 7], [20, 8]]; // 
 const waterDue = () => (PACE.filter(p => new Date().getHours() >= p[0]).pop() || [0, 0])[1];
 function petSays(q, n) {
   const w = S.water[today()] || 0, h = new Date().getHours(), left = q.filter(x => !x.ok);
-  if (!S.game.pet) return ['Your egg is wobbling! Tap it to hatch. 🥚', 'hatch'];
+  if (!S.game.pet && !plain()) return ['Your egg is wobbling! Tap it to hatch. 🥚', 'hatch'];
   if (n === 3) return ['All quests done! You’re amazing. 💙', '']; if (!left.length) return ['', ''];
   if (!q[1].ok && w < waterDue()) return [`Water time! 💧 You’ve had ${w} of 8 glasses.`, 'thirst']; if (left.length === 1 && left[0].tip) return [left[0].tip, '']; if (left.length === 1) return [`Just one more: ${left[0].name.toLowerCase()}!`, ''];
   return [h < 11 ? 'Good morning! Ready for today’s quests?' : h < 18 ? 'We’ve got this. One quest at a time.' : 'Still time to finish today’s quests!', ''];
 }
 function questCard() {
   const q = quests(today()), n = q.filter(x => x.ok).length, done = n === 3, [say, mood] = petSays(q, n);
-  return `<section class="qcard ${done ? 'alldone' : ''} ${mood}" aria-label="Today’s quests"><header><button data-tab="goal"><h2>Today’s quests</h2><span class="qn">${n}/3 completed</span></button><button data-do="pet" class="purse" aria-label="${fmt(coins())} FitCoins. Open pet shop">${coin(coins())}</button></header>
+  return `<section class="qcard ${done ? 'alldone' : ''} ${mood}" aria-label="Today’s quests"><header><button data-tab="goal"><h2>Today’s quests</h2><span class="qn">${n}/3 completed</span></button>${plain() ? '' : `<button data-do="pet" class="purse" aria-label="${fmt(coins())} FitCoins. Open pet shop">${coin(coins())}</button>`}</header>
   <div class="qprog" role="img" aria-label="${n} of 3 quests completed">${q.map(x => `<i class="${x.ok ? 'on' : ''}"><b style="width:${x.ok ? 100 : Math.min(96, Math.round(x.p * 100))}%"></b></i>`).join('')}</div>
-  ${S.game.pet ? `<div class="qsay"><p>${say}</p>${done ? `<span class="sticker" role="img" aria-label="Today’s sticker">${stickerFor(today())}</span>` : ''}</div>` : `<button class="qegg" data-do="egg">${eggArt(0)}<span>${say}</span></button>`}
-  <div class="qbtns">${q.map(x => `<button data-quest="${x.a || 'food'}" class="${x.ok ? 'on' : ''}" aria-label="${x.name}: ${x.ok ? 'done' : x.short + (x.id === 'water' ? '. Tap to add a glass' : '')}"><span>${ic(x.ok ? 'check' : x.i)}</span><b>${x.name}</b><small>${x.ok ? `+${PAY} earned` : x.short}</small></button>`).join('')}</div></section>`;
+  ${S.game.pet || plain() ? `<div class="qsay"><p>${say}</p>${done ? `<span class="sticker" role="img" aria-label="Today’s sticker">${stickerFor(today())}</span>` : ''}</div>` : `<button class="qegg" data-do="egg">${eggArt(0)}<span>${say}</span></button>`}
+  <div class="qbtns">${q.map(x => `<button data-quest="${x.a || 'food'}" class="${x.ok ? 'on' : ''}" aria-label="${x.name}: ${x.ok ? 'done' : x.short + (x.id === 'water' ? '. Tap to add a glass' : '')}"><span>${ic(x.ok ? 'check' : x.i)}</span><b>${x.name}</b><small>${x.ok ? plain() ? 'Done' : `+${PAY} earned` : x.short}</small></button>`).join('')}</div></section>`;
 }
 
 function questPeek() { // slim bar at the very top of Today
   const q = quests(today()), n = q.filter(x => x.ok).length;
-  return `<button class="qpeek ${n === 3 ? 'on' : ''}" data-do="toquests"><b>${n === 3 ? `Quests done! ${stickerFor(today())}` : `Quests ${n}/3`}</b><span class="qprog">${q.map(x => `<i class="${x.ok ? 'on' : ''}"><b style="width:${x.ok ? 100 : Math.min(96, Math.round(x.p * 100))}%"></b></i>`).join('')}</span>${coin(coins())}</button>`;
+  return `<button class="qpeek ${n === 3 ? 'on' : ''}" data-do="toquests"><b>${n === 3 ? `Quests done! ${stickerFor(today())}` : `Quests ${n}/3`}</b><span class="qprog">${q.map(x => `<i class="${x.ok ? 'on' : ''}"><b style="width:${x.ok ? 100 : Math.min(96, Math.round(x.p * 100))}%"></b></i>`).join('')}</span>${plain() ? '' : coin(coins())}</button>`;
 }
 
 /* ---------- celebration: short, on top, never blocks the app ---------- */
 let partyT;
 function party(k, extra, hit) {
   const old = $('#party'); if (old) old.remove(); clearTimeout(partyT); const d = document.createElement('div'); d.id = 'party'; d.setAttribute('role', 'status');
-  d.innerHTML = `<button aria-label="Close">${petArt({ happy: true })}<span><strong>All quests done!</strong><b class="plus100">+${DAILY.length * PAY + BONUS} FitCoins</b><small>${hit && S.game.pet ? esc(petName()) + ' ' + hit[1] + '!' : 'Today’s sticker: ' + stickerFor(k)}${extra ? ' ' + extra : ''}</small></span><i class="sticker" aria-hidden="true">${stickerFor(k)}</i></button>`;
+  d.innerHTML = `<button aria-label="Close">${plain() ? ic('trophy', 'chip xl') : petArt({ happy: true })}<span><strong>All quests done!</strong>${plain() ? '' : `<b class="plus100">+${DAILY.length * PAY + BONUS} FitCoins</b>`}<small>${hit && S.game.pet && !plain() ? esc(petName()) + ' ' + hit[1] + '!' : 'Today’s sticker: ' + stickerFor(k)}${extra ? ' ' + extra : ''}</small></span><i class="sticker" aria-hidden="true">${stickerFor(k)}</i></button>`;
   document.body.append(d); d.firstChild.onclick = () => d.remove(); confetti(); partyT = setTimeout(() => d.remove(), 5000);
 }
 
@@ -76,7 +77,7 @@ function bindName(d, first) { $('#nf', d).onsubmit = e => { e.preventDefault(); 
 function openName() { bindName(sheet(`<div class="stack petpage win"><div class="stage">${petArt()}</div>${nameForm(PETS[S.game.pet][1])}</div>`, 'Pet name'), false); }
 // Show the egg once each time the app opens until it's hatched. Wait for the account first, in case it hatched on another phone.
 /* ---------- one second chance: hatch another egg, then keep one ---------- */
-const secondEgg = () => !!S.game.pet && !S.game.second;
+const secondEgg = () => !plain() && !!S.game.pet && !S.game.second;
 let secondSeen = false;
 function openSecond() {
   secondSeen = true; if (S.game.alt) { choosePet(); return; } let taps = 0;
@@ -90,7 +91,7 @@ function choosePet() {
   $('#later', d).onclick = () => d.close(); d.querySelectorAll('[data-k]').forEach(x => { x.onclick = () => { pick = x.dataset.k; d.querySelectorAll('[data-k]').forEach(y => y.setAttribute('aria-pressed', y === x)); const g = $('#go', d); g.disabled = false; g.textContent = `Keep ${pick === a ? petName() : PETS[pick][1]}`; }; });
   $('#go', d).onclick = () => { if (!pick) return; const fresh = pick !== a; S.game.pet = pick; if (fresh) S.game.name = ''; delete S.game.alt; S.game.second = true; if (!save()) return; render(); if (fresh) reveal(d); else { d.close(); confetti(); toast(`${petName()} is so happy to stay! 💙`); } };
 }
-const eggTime = () => S.profile && !S.game.pet && !eggSeen && !self.DEMO && !(me && cloudState === 'off' && navigator.onLine !== false);
+const eggTime = () => !plain() && S.profile && !S.game.pet && !eggSeen && !self.DEMO && !(me && cloudState === 'off' && navigator.onLine !== false);
 
 /* ---------- reminders, sent by the server so they arrive when the app is closed ---------- */
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in self && 'Notification' in self;

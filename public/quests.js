@@ -14,7 +14,7 @@ function quests(k) { // the three daily quests. d = finished now, ok = finished 
 function weighQuest(k = today()) { // once a week, separate from the daily three
   const last = Object.keys(S.weights).filter(d => d <= k).sort().pop(), ago = last ? daysBetween(last, k) : 99; return { id: 'weigh', i: 'scale', t: 'Weekly weigh-in', s: ago < 7 ? `${S.weights[last]} kg logged ${ago ? days(ago) + ' ago' : 'today'}` : 'Best in the morning', p: ago < 7 ? 1 : 0, ok: ago < 7, a: 'weigh', week: 1 };
 }
-const questRow = q => `<div class="mrow quest ${q.ok ? 'done' : ''}"><button class="mopen" data-quest="${q.a || 'food'}">${ic(q.i, 'chip')}<span>${q.t}<small>${q.s}${q.had && !q.d ? ' You keep today’s FitCoins.' : ''}</small><i class="qbar"><i style="width:${q.ok ? 100 : Math.min(100, Math.round(q.p * 100))}%"></i></i></span></button>${q.week ? '' : `<span class="pay ${q.ok ? 'on' : ''}">+${PAY}</span>`}${q.a === 'water' && !q.ok ? `<button class="plus" data-quest="water" aria-label="Add a glass of water">+1</button>` : `<span class="tick" role="img" aria-label="${q.ok ? 'Done' : 'Not done yet'}">${ic('check')}</span>`}</div>`;
+const questRow = q => `<div class="mrow quest ${q.ok ? 'done' : ''}"><button class="mopen" data-quest="${q.a || 'food'}">${ic(q.i, 'chip')}<span>${q.t}<small>${q.s}${q.had && !q.d && !plain() ? ' You keep today’s FitCoins.' : ''}</small><i class="qbar"><i style="width:${q.ok ? 100 : Math.min(100, Math.round(q.p * 100))}%"></i></i></span></button>${q.week || plain() ? '' : `<span class="pay ${q.ok ? 'on' : ''}">+${PAY}</span>`}${q.a === 'water' && !q.ok ? `<button class="plus" data-quest="water" aria-label="Add a glass of water">+1</button>` : `<span class="tick" role="img" aria-label="${q.ok ? 'Done' : 'Not done yet'}">${ic('check')}</span>`}</div>`;
 function goalLine() { const g = S.goal, sl = slip(); return g && sl && sl.late <= Math.max(4, sl.left * .03) ? `<p class="soft small ontrack">Big goal: on track for ${goalKg(g)} kg by ${longDate(g.due)}</p>` : ''; }
 function questStrip() { // the exercise streak badge
   const sk = streak(), bd = badgeAt(sk.n);
@@ -26,9 +26,9 @@ function steps() { // the big goal, one kilo at a time
 }
 function viewGoal() {
   const k = today(), q = quests(k), n = q.filter(x => x.ok).length, w = Object.entries(S.weights).sort((a, b) => a[0] < b[0] ? 1 : -1).slice(0, 8), st = steps(), nx = st.find(s => !s.d), fd = fullDays();
-  return `<div class="pad set"><div><p class="soft">${dparse(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>Today’s quests</h1><p class="soft">${n}/3 completed.${n === 3 ? ` All done! Today’s sticker: ${stickerFor(k)}.` : ' Finish all three for a bonus.'}${fd ? ` ${days(fd)} completed so far.` : ''}</p></p></div>
-  <div class="today q3">${q.map(questRow).join('')}<div class="mrow bonus ${n === 3 ? 'on' : ''}"><span>All three done</span><span class="pay ${n === 3 ? 'on' : ''}">+${BONUS} bonus</span></div></div>
-  <button class="petrow" data-do="pet">${petArt({ happy: n === 3 })}<span><b>${esc(petName())}</b><small>${S.game.pet ? 'See your pet and the shop' : 'Tap to hatch it'}</small></span>${coin(coins())}</button>
+  return `<div class="pad set"><div><p class="soft">${dparse(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>Today’s quests</h1><p class="soft">${n}/3 completed.${n === 3 ? ` All done! Today’s sticker: ${stickerFor(k)}.` : plain() ? ' Finish all three for today’s sticker.' : ' Finish all three for a bonus.'}${fd ? ` ${days(fd)} completed so far.` : ''}</p></p></div>
+  <div class="today q3">${q.map(questRow).join('')}${plain() ? '' : `<div class="mrow bonus ${n === 3 ? 'on' : ''}"><span>All three done</span><span class="pay ${n === 3 ? 'on' : ''}">+${BONUS} bonus</span></div>`}</div>
+  ${plain() ? '' : `<button class="petrow" data-do="pet">${petArt({ happy: n === 3 })}<span><b>${esc(petName())}</b><small>${S.game.pet ? 'See your pet and the shop' : 'Tap to hatch it'}</small></span>${coin(coins())}</button>`}
   <section><h2>This week</h2><div>${questRow(weighQuest())}</div></section>
   ${badgeCard()}
   <section class="super"><h2>Your big goal</h2>${goalCard() || '<p class="soft">Goal weights are for adults. Your target keeps your weight steady.</p>'}</section>
@@ -60,15 +60,15 @@ function checkWins() { // reward each finished quest once, then celebrate
     if (late) { save(); render(); }
     if (isGood(ym.s) && !yw.includes('good')) {
       S.wins[y] = [...yw, 'good']; save(); const run = (() => { let n = 0; for (let d = y; isGood(dayMark(d).s); d = shift(d, -1)) n++; return n; })();
-      const d = sheet(`<div class="stack win"><div class="stamp emo hot" aria-hidden="true">${MARK[ym.s][0]}</div><h1>Yesterday was a ${ym.s === 'best' ? 'great' : 'good'} day!</h1><p>${markText(ym)} ${ym.did}</p>${late ? `<p><strong>+${late.got} FitCoins</strong> for finishing ${late.all ? 'all your quests' : 'your quest'}.</p>` : ''}${run > 1 ? `<p><strong>${run} good days in a row.</strong> Keep it going!</p>` : ''}<button class="btn" id="ok">Let’s do it again</button></div>`, 'Good day'); $('#ok', d).onclick = () => d.close(); confetti(d); return;
+      const d = sheet(`<div class="stack win"><div class="stamp emo hot" aria-hidden="true">${MARK[ym.s][0]}</div><h1>Yesterday was a ${ym.s === 'best' ? 'great' : 'good'} day!</h1><p>${markText(ym)} ${ym.did}</p>${late ? plain() ? `<p>You also finished ${late.all ? 'all your quests' : 'your quest'}.</p>` : `<p><strong>+${late.got} FitCoins</strong> for finishing ${late.all ? 'all your quests' : 'your quest'}.</p>` : ''}${run > 1 ? `<p><strong>${run} good days in a row.</strong> Keep it going!</p>` : ''}<button class="btn" id="ok">Let’s do it again</button></div>`, 'Good day'); $('#ok', d).onclick = () => d.close(); confetti(d); return;
     }
-    if (late) toast(`+${late.got} FitCoins from yesterday’s quests`);
+    if (late && !plain()) toast(`+${late.got} FitCoins from yesterday’s quests`);
     const k = today(), a = award(k, quests(k)), had = S.wins[k] || [], wq = weighQuest(k), weighed = !!S.weights[k] && !had.includes('weigh'), sk = streak(), bi = BADGES.findIndex(b => b[0] === sk.n), bw = 'badge' + 'abcdefg'[bi], won = bi >= 0 && sk.hit && !had.includes(bw) ? BADGES[bi] : null; if (!a && !won && !weighed) return;
     S.wins[k] = [...had, ...(weighed ? ['weigh'] : []), ...(won ? [bw] : [])]; save(); render();
     if (navigator.vibrate) try { navigator.vibrate(a && a.all ? [80, 60, 80, 60, 200] : 60); } catch (e) { /* optional */ }
     if (a && a.all) party(k, won ? `New badge: ${won[1]} ${won[2]}.` : '', a.hit);
     else if (won && bi > 0) { const d = sheet(`<div class="stack win"><div class="stamp emo" aria-hidden="true">${won[1]}</div><h1>New badge: ${won[2]}!</h1><p>You’ve exercised ${days(won[0])} in a row.</p>${BADGES[bi + 1] ? `<p class="soft">Next: ${BADGES[bi + 1][1]} ${BADGES[bi + 1][2]} at ${BADGES[bi + 1][0]} days.</p>` : ''}<button class="btn" id="ok">Keep going!</button></div>`, 'New badge'); $('#ok', d).onclick = () => d.close(); confetti(d); }
-    else if (a) { confetti(); const ex = a.neu.includes('burn') && moved(k) && earned(k) ? ` You can eat ${fmt(earned(k))} more today.` : ''; toast(`+${a.got} FitCoins! ${a.neu.map(id => ({ burn: 'Exercise', water: 'Water', food: 'Eating well' })[id]).join(' and ')} done.${won ? ` ${won[1]} First badge earned!` : ex}`); }
+    else if (a) { confetti(); const ex = a.neu.includes('burn') && moved(k) && earned(k) ? ` You can eat ${fmt(earned(k))} more today.` : ''; toast(`${plain() ? '🎉' : `+${a.got} FitCoins!`} ${a.neu.map(id => ({ burn: 'Exercise', water: 'Water', food: 'Eating well' })[id]).join(' and ')} done.${won ? ` ${won[1]} First badge earned!` : ex}`); }
     else if (won) toast(`${won[1]} First badge earned: ${won[2]}!`); else toast('Weigh-in done for this week 🎉');
   }, 450);
 }

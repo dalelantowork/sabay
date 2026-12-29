@@ -18,11 +18,11 @@ const today = () => dkey(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- saved data ---------- */
-const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today(), goal: null, weights: {}, move: null, moves: {}, picks: {}, me: {}, dishes: [], water: {}, wins: {}, menu: {}, nah: [], known: [], coins: {}, game: { start: today(), own: [], on: [] } });
+const blank = () => ({ v: 1, profile: null, log: {}, plan: {}, foods: [], recent: [], backup: null, started: today(), goal: null, weights: {}, move: null, moves: {}, picks: {}, me: {}, dishes: [], water: {}, wins: {}, menu: {}, own: [], nah: [], known: [], coins: {}, game: { start: today(), own: [], on: [] } });
 let S = load(), day = today(), lastToday = today(), tab = 'today';
 
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) return Object.assign(blank(), s); } catch (e) { /* unreadable: start clean */ }
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) { const n = Object.assign(blank(), s); n.own = n.own.map(cleanOwn).filter(Boolean); useOwn(n.own); return n; } } catch (e) { /* unreadable: start clean */ }
   return blank();
 }
 function save() {
@@ -488,7 +488,7 @@ function viewSettings() {
   return `<div class="pad set"><h1>Settings</h1>
   ${accountCard()}
   ${remindCard()}
-  <section><h2>Pet companion</h2><p class="soft">${esc(petName())} lives at the top of every screen and cheers you on.</p><button class="btn quiet" data-do="buddy">${buddyOff ? 'Show on every screen' : 'Only show in the Pet tab'}</button></section>
+  <section><h2>Look</h2><div class="pick" role="radiogroup" aria-label="Look"><label><input type="radio" name="look" value="pet" ${plain() ? '' : 'checked'}>${ic('paw')}<span>Pet mode<small>Your pet, the park, the shop and FitCoins</small></span></label><label><input type="radio" name="look" value="plain" ${plain() ? 'checked' : ''}>${ic('target')}<span>Normal mode<small>Just your food, exercise, quests and Fit Fam</small></span></label></div>${plain() ? `<p class="soft small">Your ${S.game.pet ? 'pet and ' : ''}FitCoins are kept, and finished quests still earn more. Switch back anytime.</p>` : ''}</section>
   <section><h2>Your target</h2><p>${fmt(pl.target)} calories a day. You burn about ${fmt(pl.burn)}.</p>${pl.why ? `<p class="soft">${pl.why}</p>` : ''}<p class="soft">${p.kg} kg, ${ACT[p.act][1].toLowerCase()}, goal: ${S.goal ? (S.goal.done ? 'stay at this weight' : (S.goal.up ? 'gain to ' : '') + goalKg(S.goal) + ' kg') : GOAL[p.goal][1].toLowerCase()}. Log your weight about once a week so the numbers stay right.</p><button class="btn quiet" data-do="goal">${S.goal ? 'Change goal' : 'Set a goal'}</button><button class="btn quiet" data-do="profile">Edit details</button></section>
   <section><h2>Backup</h2><p class="soft">${S.backup ? 'Last saved ' + new Date(S.backup).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) + '.' : 'Never saved.'} ${me ? 'Your account already saves everything. This is an extra copy you can keep.' : 'Your log lives only on this phone, so keep a copy in Files, Drive or a chat with yourself.'}</p><button class="btn" data-do="backup">Save backup</button><button class="btn quiet" data-do="restore">Restore backup</button></section>
   <section><h2>Your foods</h2>${S.foods.length ? '<div>' + S.foods.map(f => `<button class="row" data-editfood="${esc(f.i)}"><span>${esc(f.n)}<small>${esc(f.u[0][0])}</small></span><b>${fmt(f.k)}</b></button>`).join('') + '</div>' : '<p class="soft">Foods you create or change show up here.</p>'}<button class="btn quiet" data-do="newfood">Create a food</button></section>
@@ -503,11 +503,13 @@ function render() {
   nav.hidden = !S.profile;
   if (!S.profile) { drawBuddy(); v.innerHTML = !standalone && !skipInstall ? viewInstall() : needsGate() ? viewGate() : viewSetup(); return; }
   v.innerHTML = ({ settings: viewSettings, move: viewMove, goal: viewGoal, today: viewToday, pet: viewPet })[tab]();
-  if (tab !== 'today' && tab !== 'settings' && !(tab === 'pet' && S.game.pet)) v.insertAdjacentHTML('afterbegin', `<button class="gear" data-tab="settings" aria-label="Settings">${ic('settings')}</button>`);
-  if (tab === 'pet' && S.game.pet) park.start($('#parkpet')); else park.stop(); drawBuddy();
+  if (tab !== 'today' && tab !== 'settings' && !(tab === 'pet' && S.game.pet && !plain())) v.insertAdjacentHTML('afterbegin', `<button class="gear" data-tab="settings" aria-label="Settings">${ic('settings')}</button>`);
+  navLook(); if (tab === 'pet' && S.game.pet && !plain()) park.start($('#parkpet')); else park.stop(); drawBuddy();
   checkWins();
   nav.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
+function navLook() { const b = $('#tabs [data-tab=pet]'), w = plain() ? 'Fit Fam' : 'Pet'; if (b.dataset.w === w) return; b.dataset.w = w; b.innerHTML = `<span>${ic(plain() ? 'heart-handshake' : 'paw')}</span>${w}`; }
+document.addEventListener('change', e => { if (e.target.name !== 'look') return; const y = scrollY; S.game.plain = e.target.value === 'plain' ? true : undefined; petPart = 'park'; if (!save()) return; render(); scrollTo(0, y); $('[name=look]:checked').focus({ preventScroll: true }); toast(plain() ? 'Normal mode is on' : 'Pet mode is on'); });
 function go(t) { tab = t; render(); scrollTo(0, 0); }
 
 let toastT;
@@ -621,6 +623,7 @@ function cleanBackup(raw) { // only accept fields in the shape the app writes
   const o = JSON.parse(raw); if (!o || o.app !== 'sabay' || !o.data || o.data.v !== 1) throw 0;
   const d = o.data, n = blank(), N = x => { if (typeof x !== 'number' || !isFinite(x) || x < 0) throw 0; return x; }, T = x => { if (typeof x !== 'string') throw 0; return x.slice(0, 120); };
   const F = f => ({ i: T(f.i), n: T(f.n), s: ['c', 'r', 'l', 'u', 'a', 'f'].includes(f.s) ? f.s : 'c', k: N(f.k), p: N(f.p), c: N(f.c), f: N(f.f), u: f.u.map(u => [T(u[0]), N(u[1])]), x: f.x ? 1 : undefined, from: f.from ? T(f.from) : undefined });
+  n.own = (Array.isArray(d.own) ? d.own : []).slice(0, 80).map(cleanOwn).filter(Boolean); useOwn(n.own); // before the days that use them
   if (d.profile) { const p = d.profile; if (!ACT[p.act] || !GOAL[p.goal] || !FLOOR[p.sex]) throw 0; n.profile = { sex: p.sex, born: N(p.born), kg: N(p.kg), cm: N(p.cm), unit: p.unit === 'ft' ? 'ft' : 'cm', act: p.act, goal: p.goal, type: MODES[p.type] ? p.type : undefined }; }
   for (const [k, list] of Object.entries(d.log)) { if (!/^\d{4}-\d\d-\d\d$/.test(k)) throw 0; n.log[k] = list.map(e => ({ id: /^\w+$/.test(e.id) ? e.id : uid(), fid: T(e.fid), n: T(e.n), unit: T(e.unit), gram: !!e.gram, q: N(e.q), m: [0, 1, 2, 3].includes(e.m) ? e.m : 3, k: N(e.k), p: N(e.p), c: N(e.c), f: N(e.f), src: e.src ? F(e.src) : undefined })); }
   for (const [k, p] of Object.entries(d.plan || {})) if (/^\d{4}-\d\d-\d\d$/.test(k)) n.plan[k] = { burn: N(p.burn), target: N(p.target), need: p.need === undefined ? undefined : N(p.need), m: MODES[p.m] ? p.m : undefined };
@@ -633,7 +636,7 @@ function cleanBackup(raw) { // only accept fields in the shape the app writes
   const dayMap = (o, fn) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => /^\d{4}-\d\d-\d\d$/.test(k)).map(([k, x]) => [k, fn(x)]));
   n.menu = dayMap(d.menu, o => Object.fromEntries(Object.entries(o).filter(([m, p]) => /^[0-3]$/.test(m) && idea(p.i) && p.it.every(([f]) => byId.has(f))).map(([m, p]) => [m, { i: p.i, it: p.it.map(([f, g]) => [f, N(g)]) }]))); n.nah = (d.nah || []).filter(x => idea(x));
   n.water = dayMap(d.water, x => Math.min(8, N(x))); n.wins = dayMap(d.wins, l => l.filter(x => /^[a-z]+$/.test(x)));
-  n.coins = dayMap(d.coins, l => ['burn', 'water', 'food', 'all'].filter(x => l.includes(x))); if (d.game) { const G = l => [...new Set((l || []).filter(i => ITEM[i]))]; n.game = { start: /^\d{4}-\d\d-\d\d$/.test(d.game.start) ? d.game.start : today(), own: G(d.game.own).filter(i => i !== 'scarf'), on: G(d.game.on), pet: Object.hasOwn(PETS, d.game.pet) ? d.game.pet : undefined, alt: Object.hasOwn(PETS, d.game.alt) ? d.game.alt : undefined, second: d.game.second ? true : undefined, name: d.game.name ? T(d.game.name).slice(0, 16) : undefined }; }
+  n.coins = dayMap(d.coins, l => ['burn', 'water', 'food', 'all'].filter(x => l.includes(x))); if (d.game) { const G = l => [...new Set((l || []).filter(i => ITEM[i]))]; n.game = { start: /^\d{4}-\d\d-\d\d$/.test(d.game.start) ? d.game.start : today(), own: G(d.game.own).filter(i => i !== 'scarf'), on: G(d.game.on), pet: Object.hasOwn(PETS, d.game.pet) ? d.game.pet : undefined, alt: Object.hasOwn(PETS, d.game.alt) ? d.game.alt : undefined, second: d.game.second ? true : undefined, name: d.game.name ? T(d.game.name).slice(0, 16) : undefined, first: d.game.first ? FIT.clean(d.game.first, 16) : undefined, hide: d.game.hide ? true : undefined, plain: d.game.plain ? true : undefined }; }
   if (d.me && d.me.finger) n.me = { finger: N(d.me.finger) }; n.dishes = (d.dishes || []).map(x => ({ n: T(x.n), cm: N(x.cm) }));
   n.known = (d.known || []).slice(0, 40).map(x => ({ v: x.v === 2 ? 2 : undefined, k: T(x.k), t: T(x.t), items: x.items.map(i => ({ name: T(i.name), amount: T(i.amount || ''), g: N(i.g), said: !!i.said, id: T(i.id || ''), k: N(i.k), p: N(i.p), c: N(i.c), f: N(i.f), x: i.x ? 1 : undefined, lo: N(i.lo || 0), hi: N(i.hi || 0), sizes: (i.sizes || []).slice(0, 3).map(([l, g]) => [T(l), N(g)]), why: T(i.why || ''), src: { kind: T(i.src.kind), t: i.src.t ? T(i.src.t) : undefined, u: typeof i.src.u === 'string' && /^https:\/\//.test(i.src.u) ? i.src.u.slice(0, 500) : undefined } })) }));
   n.foods = (d.foods || []).map(F); n.recent = (d.recent || []).map(T); n.backup = d.backup || null;
@@ -656,11 +659,11 @@ function restore() {
 /* ---------- taps ---------- */
 const DO = {
   goal: openGoal, weigh: openWeigh, timer: openTimer,
-  extra() { sheet(`<div class="stack"><h1 style="font-size:1.5rem">What did you do?</h1><div>${guide(tab === 'today' ? day : today())}</div></div>`, 'Log another exercise'); },
+  library() { openAdd(tab === 'today' ? day : today(), true); }, famname: () => famName(), famhide: () => famHide(),
   pick: openPick, addex() { openAdd(tab === 'today' ? day : today()); }, catchup, later() { const s = slip(); if (!s) return; if (S.move) S.move.fresh = today(); S.goal.due = shift(today(), s.eta); save(); render(); toast(`Goal date moved to ${longDate(S.goal.due)}`); },
   stay() { S.goal = { steps: [{ kg: S.profile.kg, mo: 1 }], at: 0, from: S.profile.kg, start: today(), due: today(), target: plan(S.profile).burn, done: true }; if (S.move) { S.move.T = Math.min(30, S.move.T); S.move.add = 0; } stamp(today()); save(); if ($('#sheet').open) $('#sheet').close(); go('today'); toast(`Your target is ${fmt(plan(S.profile).target)} a day to stay steady`); },
   nextgoal() { const g = S.goal; g.steps = g.steps.slice(g.at + 1); const s = g.steps[0]; Object.assign(g, { at: 0, from: S.profile.kg, start: today(), due: shift(today(), Math.round(s.mo * 30.4)) }); replan(); stamp(today()); save(); go('goal'); openGoal(); },
-  toquests() { const e = $('.qcard'); if (e) e.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); }, pet() { petPart = 'shop'; if ($('#sheet').open) $('#sheet').close(); go('pet'); }, egg: openEgg, second: openSecond, rename: openName, addfood() { $('#sheet').close(); openSearch(guessMeal()); }, buddy() { buddyOff = !buddyOff; try { buddyOff ? localStorage.setItem('sabay.buddy', 'off') : localStorage.removeItem('sabay.buddy'); } catch (e) { /* this time only */ } render(); }, pushon() { pushStart(); }, pushoff() { pushStop(); }, burn: openBurn, left: openLeft, fresh: openFresh,
+  toquests() { const e = $('.qcard'); if (e) e.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); }, pet() { petPart = 'shop'; if ($('#sheet').open) $('#sheet').close(); go('pet'); }, egg: openEgg, second: openSecond, rename: openName, addfood() { $('#sheet').close(); openSearch(guessMeal()); }, pushon() { pushStart(); }, pushoff() { pushStop(); }, burn: openBurn, left: openLeft, fresh: openFresh,
   skip() { skipInstall = true; render(); scrollTo(0, 0); },
   async install() { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice; installEvent = null; render(); },
   closesearch() { $('#search').close(); },

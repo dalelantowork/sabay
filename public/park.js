@@ -74,11 +74,10 @@ class Walker { // moves a pet around inside a box and gives it things to do
 function hearts(el, n) { if (still()) return; const r = el.getBoundingClientRect(), h = document.createElement('div'); h.className = 'hearts'; h.setAttribute('aria-hidden', 'true'); h.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height * .45}px`; h.innerHTML = Array.from({ length: n }, (_, i) => `<i style="--x:${Math.round(Math.random() * 90 - 45)}px;--d:${i * 90}ms">${['💙', '💛', '✨', '💚'][i % 4]}</i>`).join(''); document.body.append(h); setTimeout(() => h.remove(), 1900); }
 
 /* ---------- the companion on every screen ---------- */
-let buddyOff = false; try { buddyOff = localStorage.getItem('sabay.buddy') === 'off'; } catch (e) { /* shown */ }
 let buddyLook = '', sayT, chatT;
 const buddy = new Walker({ get clientWidth() { const n = $('#buddy'); return n ? n.clientWidth : 0; } }, { roam: .38, busy: .42, home: (w, s) => 12, spot: (w, s) => Math.random() < .5 ? 6 + Math.random() * w * .16 : w - s - 6 - Math.random() * w * .16, say: t => speak(t), quiet: () => !!document.querySelector('dialog[open]') });
 function drawBuddy() { // called after every screen change
-  let b = $('#buddy'); const on = S.profile && !buddyOff && tab !== 'pet'; document.documentElement.classList.toggle('haspet', !!on); if (!on) { if (b) b.hidden = true; buddy.stop(); buddyLook = ''; return; }
+  let b = $('#buddy'); const on = S.profile && !plain() && tab !== 'pet'; if (plain()) document.querySelectorAll('meta[name=theme-color]').forEach((m, i) => { m.content = ['#FFD566', '#1B2744'][i]; }); document.documentElement.classList.toggle('haspet', !!on); if (!on) { if (b) b.hidden = true; buddy.stop(); buddyLook = ''; return; }
   if (!b) { b = document.createElement('div'); b.id = 'buddy'; b.innerHTML = '<div class="scene"></div><button><span></span></button><p class="saying" role="status" hidden></p>'; document.body.append(b); $('button', b).onclick = () => { if (S.game.pet) buddy.poke(); else openEgg(); }; $('.saying', b).onclick = () => { $('.saying', b).hidden = true; }; }
   b.hidden = false; $('button', b).setAttribute('aria-label', S.game.pet ? `${petName()}, your pet. Tap to play` : 'Your egg. Tap to hatch'); const look = JSON.stringify([S.game.pet, S.game.on, fullDays(), partOfDay()]); if (look === buddyLook) return; $('.scene', b).innerHTML = stripScene(); buddyLook = look; buddy.stop(); buddy.start($('button', b));
   if (!chatT) chatT = setInterval(() => { if (!document.hidden && S.game.pet && !document.querySelector('dialog[open]')) speak(petLine()); }, 80000), greet(2600);
@@ -86,13 +85,14 @@ function drawBuddy() { // called after every screen change
 const greet = ms => setTimeout(() => { if (!S.game.pet || !speak(hello())) greet(3000); }, ms); // waits until nothing is in the way
 const hello = () => { const h = new Date().getHours(), n = fullDays(); return oneOf([h < 11 ? 'Good morning! Ready for today?' : h < 17 ? 'Hi! I missed you!' : 'Good evening! How was your day?', n ? `Day ${n + 1} together. Let’s go!` : 'Let’s have a great first day!', petLine()]); };
 function speak(text) { // short, never over a dialog or another message
+  if (plain()) return false;
   const s = tab === 'pet' ? $('.park .saying') : $('#buddy .saying'); if (!s || ($('#toast') && $('#toast').textContent) || $('#party') || document.querySelector('dialog[open]')) return false; clearTimeout(sayT); s.textContent = text; s.hidden = false; if (tab !== 'pet') { besidePet(s); return true; } const b = park, w = b.box, x = b.x + (b.el ? b.el.offsetWidth / 2 : 30), half = Math.min(120, w / 2 - 12); s.style.left = Math.max(half + 8, Math.min(w - half - 8, x)) + 'px'; s.style.setProperty('--tip', `${x - Math.max(half + 8, Math.min(w - half - 8, x))}px`); s.classList.remove('in'); void s.offsetWidth; s.classList.add('in'); sayT = setTimeout(() => { s.hidden = true; }, 5200); return true;
 }
 function besidePet(s) { // in the strip the words go beside the pet, on whichever side has more room
   const w = buddy.box, z = buddy.el.offsetWidth, x = buddy.x, left = x + z / 2 > w / 2; s.classList.toggle('left', left); s.style.left = (left ? x + 4 : x + z - 4) + 'px'; s.style.maxWidth = Math.min(230, (left ? x : w - x - z) - 6) + 'px';
   s.classList.remove('in'); void s.offsetWidth; s.classList.add('in'); sayT = setTimeout(() => { s.hidden = true; }, 5200);
 }
-const react = act => { const b = tab === 'pet' ? park : buddy; if (S.game.pet && b.el && b.el.isConnected) b.play(act); }; // joins in with what you just did
+const react = act => { if (plain()) return; const b = tab === 'pet' ? park : buddy; if (S.game.pet && b.el && b.el.isConnected) b.play(act); }; // joins in with what you just did
 
 /* ---------- the park ---------- */
 const park = new Walker({ get clientWidth() { const p = $('.park'); return p ? p.clientWidth : 0; } }, { roam: .3, busy: .55, high: -70, home: (w, s) => w / 2 - s / 2, spot: (w, s) => 8 + Math.random() * (w - s - 16), say: t => speak(t), quiet: () => !!document.querySelector('dialog[open]') });
@@ -119,14 +119,15 @@ function parkScene() {
   ${[[20, 262, '#FF7EB6'], [120, 256, '#FFD94A'], [150, 300, '#FF7EB6'], [250, 292, '#fff'], [382, 288, '#FFD94A'], [60, 304, '#fff']].map(([x, y, f]) => `<path d="M${x} ${y}v10" stroke="${g[2]}" stroke-width="2.500"/><circle cx="${x}" cy="${y}" r="4.500" fill="${f}"/>`).join('')}</svg>`;
 }
 function viewPet() {
+  if (plain()) { petPart = 'fam'; loadFam(); return `<div class="pad set">${viewFam()}</div>`; }
   const n = fullDays(), nx = GROWTH.find(x => x[0] > n), from = (GROWTH.filter(x => x[0] <= n).pop() || [0])[0];
   if (!S.game.pet) return `<div class="pad set petview"><h1>Your pet</h1><button class="stage" data-do="egg">${eggArt(0)}</button><p style="text-align:center">Your egg is wobbling. Tap it to hatch!</p></div>`;
-  const tabs = { park: 'Park', shop: 'Shop', grow: 'Growing up' };
+  const tabs = { park: 'Park', fam: 'Fit Fam', shop: 'Shop', grow: 'Growth' }; if (petPart === 'fam') loadFam();
   return `<div class="park" aria-label="Pet park">${parkScene()}<p class="saying" role="status" hidden></p><button id="parkpet" aria-label="${esc(petName())}. Tap to play"></button></div>
   <div class="pad set petview"><div class="ptop"><div><h1>${esc(petName())}</h1><p class="soft">${PETS[S.game.pet][0]}</p></div>${coin(coins())}<button class="gear" data-tab="settings" aria-label="Settings">${ic('settings')}</button></div>
   ${secondEgg() ? `<button class="second" data-do="second">${eggArt(0)}<span><b>A second egg appeared!</b><small>Hatch it, then keep the pet you like most</small></span></button>` : ''}
   <div class="seg" role="tablist">${Object.entries(tabs).map(([k, t]) => `<button role="tab" data-petpart="${k}" aria-selected="${petPart === k}">${t}</button>`).join('')}</div>
-  ${petPart === 'park' ? `<section><h2>Play together</h2><div class="acts6">${Object.entries(ACTS).map(([k, a]) => `<button data-act="${k}">${ic(a[1])}<b>${a[0]}</b></button>`).join('')}</div></section><section><h2>Tricks</h2><div class="acts6">${Object.entries(MOVES).map(([k, a]) => `<button data-act="${k}">${ic(a[1])}<b>${a[0]}</b></button>`).join('')}</div><p class="soft small">Just for fun. ${esc(petName())} never gets hungry, dirty or sad, and does these things alone too.</p></section>`
+  ${petPart === 'fam' ? viewFam() : petPart === 'park' ? `<button class="fampeek" data-petpart="fam">${ic('heart-handshake', 'chip')}<span><b>Fit Fam</b><small>See how everyone is doing</small></span>${ic('chevron-right')}</button><section><h2>Play together</h2><div class="acts6">${Object.entries(ACTS).map(([k, a]) => `<button data-act="${k}">${ic(a[1])}<b>${a[0]}</b></button>`).join('')}</div></section><section><h2>Tricks</h2><div class="acts6">${Object.entries(MOVES).map(([k, a]) => `<button data-act="${k}">${ic(a[1])}<b>${a[0]}</b></button>`).join('')}</div><p class="soft small">Just for fun. ${esc(petName())} never gets hungry, dirty or sad, and does these things alone too.</p></section>`
     : petPart === 'shop' ? `<section><h2>Pet shop</h2>${shopGrid()}<p class="soft small">Each quest gives ${PAY} FitCoins, and finishing all three gives ${BONUS} more. FitCoins can’t be bought or turned into money.</p></section>`
       : `<section><h2>${days(n)} completed together</h2>${nx ? `<div class="track"><i style="width:${Math.round((n - from) / (nx[0] - from) * 100)}%"></i></div><p class="soft">${days(nx[0] - n)} until ${esc(petName())} ${nx[1]}. Days don’t have to be in a row, and progress is never lost.</p>` : `<p>${esc(petName())} is fully grown and golden!</p>`}<ol class="miles">${GROWTH.map(x => `<li class="${n >= x[0] ? 'done' : x === nx ? 'next' : ''}">${ic(n >= x[0] ? 'check' : 'flag')}<span>${esc(petName())} ${x[1]}</span><small>${days(x[0])}</small></li>`).join('')}</ol><button class="btn quiet" data-do="rename">Change name</button></section>`}</div>`;
 }
