@@ -125,21 +125,36 @@ function agree(all, pages, text) { // three separate answers -> one
   const c = (v, n = 160) => FIT.clean(v, n), kinds = yes.map(y => y.kind).filter(k => k !== 'mine' && Object.hasOwn(FIT.CATS, k)), kind = kinds.sort((a, b) => kinds.filter(k => k === b).length - kinds.filter(k => k === a).length)[0] || 'cardio', used = pages.find(p => yes.some(y => y.source === p.u));
   return { ex: { n: c(x.name, 40), c: kind, met: r1(Math.max(.3, Math.min(9, met))), d: Math.max(5, Math.min(60, Math.round((mid(yes.map(y => num(y.minutes, 5, 60))) ?? 15) / 5) * 5)), need: c(x.need) || 'Nothing special', feel: c(x.feel) || 'You’re moving and can still talk.', warm: c(x.warm) || 'March in place for a few minutes.', cool: c(x.cool) || 'Walk around and stretch.', how: x.steps.map(s => c(s, 220)).filter(Boolean).slice(0, 7), tips: (Array.isArray(x.tips) ? x.tips : []).map(s => c(s)).filter(Boolean).slice(0, 4), mus: c(x.muscles, 100), care: c(x.care), a: [c(text, 40)], src: used ? { t: c(used.t, 100), u: used.u } : undefined } };
 }
+async function tube(id) { // YouTube's own free check: is there such a video, and what is it called?
+  let r; try { r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { signal: AbortSignal.timeout(8000) }); } catch { return { error: 'YouTube isn’t answering right now. Try again in a minute.', status: 503 }; }
+  if (r.status === 401 || r.status === 403) return { error: 'That video is private or can’t be shared. Try another one.', status: 422 }; if (r.status === 400 || r.status === 404) return { error: 'We couldn’t find that video. Check the link and try again.', status: 422 }; if (!r.ok) return { error: 'YouTube isn’t answering right now. Try again in a minute.', status: 503 };
+  const j = await r.json().catch(() => ({})), t = FIT.clean(j.title, 120); return t ? { t, by: FIT.clean(j.author_name, 60) } : { error: 'We couldn’t read that video’s title. Try another one.', status: 422 };
+}
+function plainOne(title, w) { // from the title alone, using the listed exercise it's most like
+  const e = FIT.MORE[w.like]; return { ex: { n: FIT.brief(title), c: e.c, met: e.met, d: w.min || e.d, need: e.need, feel: e.feel, warm: e.warm, cool: e.cool, how: ['Watch the first few minutes and clear some space.', 'Warm up for 3 to 5 minutes, even if the video starts fast.', 'Follow along and choose the easier version of a move when you need it.', 'Pause and rest whenever your form slips or you can’t catch your breath.', 'Cool down and stretch at the end.'], tips: ['It’s fine to stop halfway and log only the minutes you did.', ...e.tips.slice(0, 2)], mus: '', care: 'Stop if you feel dizzy, sick or in pain.' } };
+}
 async function exercise(b, u, env) {
-  const text = FIT.clean(b.text, 50), db = env.DB, k = FIT.key(text); if (text.length < 3 || !/[a-z]{3}/i.test(text)) return fail('Type the name of an exercise.');
-  const f = FIT.find(text, NAMES); if (f.same) return json({ same: f.same });
-  const read = async () => { const r = await db.prepare('SELECT v FROM exercises WHERE k = ?').bind(k).first(); return r && JSON.parse(r.v); }, old = await read(); if (old) return json({ ...old, id: 'u' + (await sha(k)).slice(0, 10) });
-  if (!b.sure) { // something alike that someone here already added
+  const db = env.DB, vid = b.link ? FIT.yt(b.link) : null; if (b.link && !vid) return fail('That doesn’t look like a YouTube link. In YouTube, tap Share, then Copy link.');
+  const known = async k => { const r = await db.prepare('SELECT v FROM exercises WHERE k = ?').bind(k).first(), v = r && JSON.parse(r.v); return v && !v.not ? v : null; }, idOf = async k => 'u' + (await sha(k)).slice(0, 10);
+  if (vid) { const v = await known('yt:' + vid); if (v) return json({ ...v, id: await idOf('yt:' + vid) }); }
+  const film = vid ? await tube(vid) : null; if (film && film.error) return fail(film.error, film.status);
+  const text = film ? film.t : FIT.clean(b.text, 120), W = FIT.workout(text), long = !!film || (!!W && text.split(' ').length > 4); if (!film && (text.length < 3 || !/[a-z]{3}/i.test(text))) return fail('Type the name of an exercise.');
+  const k = film ? 'yt:' + vid : FIT.key(text) + (long && W.min ? ' ' + W.min : ''), f = film ? {} : FIT.find(text, NAMES); if (f.same) return json({ same: f.same });
+  const read = () => known(k), old = await read(); if (old) return json({ ...old, id: await idOf(k) });
+  if (!b.sure && !long) { // something alike that someone here already added
     const all = (await db.prepare("SELECT k, v FROM exercises WHERE json_extract(v, '$.ex') IS NOT NULL ORDER BY t DESC LIMIT 300").all()).results.map(r => [r.k, JSON.parse(r.v).ex]), g = FIT.find(text, all.map(([i, e]) => [i, e.n, e.a]));
     if (g.near.length) return json({ near: await Promise.all(g.near.slice(0, 3).map(async i => ({ id: 'u' + (await sha(i)).slice(0, 10), ex: all.find(x => x[0] === i)[1] }))) });
   }
   if (!await allow(db, 'ex:' + u.id, 15, 86400)) return fail('You’ve looked up 15 exercises today. Try again tomorrow, or pick one from the list.', 429);
-  const pages = await lookup(env, text), q = `EXERCISE THEY TYPED: ${text}\n\nLIST (id | name | MET)\n${NAMES.map(([i, n]) => `${i} | ${n} | ${r1(EFFORT[i] + 1)}`).join('\n')}\n\nWEB RESULTS\n${pages.slice(0, 10).map(p => `- ${p.t} | ${p.u}\n  ${p.s}`).join('\n') || 'none'}`;
+  const pages = long ? [] : await lookup(env, text), q = `EXERCISE THEY TYPED: ${text}\n${long ? `This is the title of a ${film ? `YouTube video by ${film.by || 'a channel'}` : 'workout video'}. You can't watch it, so go by the title. valid is true when it's a workout, class or routine to follow along with, even a long, hard one with a big calorie promise. Ignore calorie promises. minutes: the length in the title. steps: how to do this kind of session safely, not guesses about what is in the video. name: short, without calorie promises. Leave same_as empty.\n` : ''}\nLIST (id | name | MET)\n${NAMES.map(([i, n]) => `${i} | ${n} | ${r1(EFFORT[i] + 1)}`).join('\n')}\n\nWEB RESULTS\n${pages.slice(0, 10).map(p => `- ${p.t} | ${p.u}\n  ${p.s}`).join('\n') || 'none'}`;
   const r = await Promise.allSettled([1, 2, 3].map(s => think(env, FITRULES, q, s))), all = r.filter(x => x.status === 'fulfilled' && x.value && typeof x.value === 'object').map(x => x.value);
-  if (!all.length) { console.log('ai', String(r[0].reason)); return fail('The exercise helper is busy or out of free use for today. Try again later.', 503); }
-  const v = agree(all, pages, text); if (!v) return fail('Couldn’t find enough about that one. Try a more common name.', 422);
-  if (all.length > 1) await db.prepare('INSERT OR IGNORE INTO exercises (k, v, t) VALUES (?, ?, ?)').bind(k, JSON.stringify(v), now()).run(); // the first answer stays, so everyone gets the same numbers
-  return json({ ...(await read() || v), id: 'u' + (await sha(k)).slice(0, 10) });
+  if (!all.length) console.log('ai', String(r[0].reason)); if (!all.length && !(long && W)) { return fail('The exercise helper is busy or out of free use for today. Try again later.', 503); }
+  if (long) all.forEach(x => { x.same_as = ''; }); let v = all.length ? agree(all, pages, text) : null;
+  if (long && W && (!v || (v.not && v.not !== 'unsafe'))) v = plainOne(text, W); // the title clearly says it's a workout, so don't turn it away
+  if (!v) return film ? json({ not: 'video' }) : fail('Couldn’t find enough about that one. Try a more common name.', 422); if (v.not) return json({ not: film && v.not !== 'unsafe' ? 'video' : v.not }); // not kept, so it can be tried again
+  if (v.ex && long) { const m = FIT.mins(text); if (m) v.ex.d = m; if (NAMES.some(([, n]) => n.toLowerCase() === v.ex.n.toLowerCase())) v.ex.n = FIT.brief(text); Object.assign(v.ex, { a: [], vt: FIT.clean(text, 120), src: undefined }, film ? { yt: vid, by: film.by } : {}); }
+  if (all.length > 1) await db.prepare("INSERT INTO exercises (k, v, t) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, t = excluded.t WHERE json_extract(exercises.v, '$.not') IS NOT NULL").bind(k, JSON.stringify(v), now()).run(); // the first answer stays, so everyone gets the same numbers
+  return json({ ...(await read() || v), id: await idOf(k) });
 }
 
 /* ---------- food calculator ---------- */

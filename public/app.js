@@ -210,7 +210,7 @@ function openGoal() {
   f.onsubmit = e => { e.preventDefault(); calc(); if (!ready) return; const { mv, keep, ...goal } = ready, same = S.move && S.move.style === mv.style;
     S.goal = keep ? { steps: [{ kg: p.kg, mo: 1 }], at: 0, from: p.kg, start: today(), due: today(), target: autoBurn(p), done: true } : goal;
     S.move = mv.style === 'none' ? null : { style: mv.style, T: mv.T || 30, add: mv.add, start: same ? S.move.start : mv.start || today(), fresh: today(), pref: same ? S.move.pref : {}, swap: same ? S.move.swap : {}, week: same ? S.move.week || {} : {} };
-    stamp(today()); if (!save()) return; d.close(); go('today'); toast(`Plan set. ${fmt(plan(S.profile).target)} calories a day${S.move ? `, plus exercise from ${work(today()).length ? 'today' : 'tomorrow'}` : ''}`); };
+    stamp(today()); if (!save()) return; d.close(); go('today'); toast(`Plan set. ${fmt(plan(S.profile).target)} calories a day${S.move ? `, plus exercise from ${dayGoal(today()) ? 'today' : 'tomorrow'}` : ''}`); };
 }
 function openWeigh() {
   const d = sheet(`<form id="wf" class="stack" novalidate><div><h1 style="font-size:1.5rem">Log your weight</h1><p class="soft small">Mornings before eating are most consistent. The app uses your 7 day average, so ups and downs are fine.</p></div>
@@ -235,23 +235,59 @@ function confetti(host = document.body) {
 // While losing weight, each day needs some exercise. Less than that is owed the next day. More pays off what's owed, then becomes food.
 // Staying or gaining: nothing is needed, so everything burned becomes food.
 const losing = () => { const g = S.goal, p = S.profile; return !!(g && !g.done && !g.up && S.move && !reached(g, p) && ageOf(p) >= 18 && bmiOf(p) >= 18.5); };
-const needOn = k => k < today() && S.plan[k] && S.plan[k].need !== undefined ? S.plan[k].need : losing() ? dayGoal(k) : 0;
+const needOn = k => k < today() && S.plan[k] && S.plan[k].need !== undefined ? S.plan[k].need : losing() ? dayNeed(k) : 0;
 const FAIR = '2026-12-28'; // days before this feature existed are never owed
+const OFF = '2026-12-29'; // from this day, extra exercise covers extra food before owed days
 let BOOK = null; // worked out once per screen
 function book() {
   if (BOOK) return BOOK; BOOK = {}; if (!losing()) return BOOK;
   const m = S.move, from = m.fresh || (m.start > FAIR ? m.start : FAIR), cap = exKcal('walk', 90); let owe = 0, miss = 0;
   for (let k = from; k <= today(); k = shift(k, 1)) {
-    const need = needOn(k), got = moved(k), ok = got >= need * .95;
-    BOOK[k] = { owe, miss, need, extra: Math.max(0, Math.min(owe, need, cap - need)), paid: Math.min(owe, Math.max(0, got - need)), earned: Math.max(0, got - need - owe) };
-    if (!ok) miss++; owe = Math.max(0, owe + need - (ok ? Math.max(got, need) : got)); if (owe < 5) { owe = 0; miss = 0; }
+    const need = needOn(k), got = moved(k), ok = got >= need * .95, off = k < OFF ? 0 : Math.min(Math.max(0, total(entries(k)) - planFor(k).target), Math.max(0, got - need)), more = Math.max(off, 0, got - need - owe); // extra exercise covers today's extra food first, then what's owed
+    BOOK[k] = { owe, miss, need, extra: Math.max(0, Math.min(owe, need, cap - need)), paid: Math.min(owe, Math.max(0, got - need - more)), earned: more };
+    if (!ok) miss++; owe = Math.max(0, owe + need - (ok ? Math.max(got, need) : got) + more); if (owe < 5) { owe = 0; miss = 0; }
   }
   return BOOK;
 }
 const dayBook = k => book()[k] || { owe: 0, miss: 0, need: needOn(k), extra: 0, paid: 0, earned: Math.max(0, moved(k) - needOn(k)) };
 const earned = k => dayBook(k).earned;
 const allow = k => planFor(k).target + earned(k); // what you can eat that day
-const ask = k => losing() || (k < today() && needOn(k)) ? dayBook(k).need + dayBook(k).extra : dayGoal(k); // what to burn that day
+const ask = k => losing() || (k < today() && needOn(k)) ? dayBook(k).need + dayBook(k).extra : dayNeed(k); // what to burn that day
+/* ---------- over the target while losing weight ---------- */
+// An offer, never a duty: today only, nothing is carried to tomorrow, and never more than about an hour extra or 90 minutes of walking in all.
+function overBy(k = today()) {
+  const p = S.profile; if (!p || k !== today() || aim() !== 'lose' || ageOf(p) < 18 || bmiOf(p) < 18.5) return null;
+  const by = Math.round(total(entries(k)) - planFor(k).target); if (by <= 10) return null;
+  const need = Math.round(needOn(k)), got = moved(k), left = Math.max(0, by - Math.max(0, got - need)), first = Math.max(0, need - got), room = Math.max(0, exKcal('walk', 90) - got), more = Math.min(first + left, room, Math.max(first, exKcal('walk', 60))), // today's exercise and the extra, together
+     set = planned(k).filter(e => !doneFor(k, e.slot)).reduce((a, e) => a + exKcal(e.x, e.min), 0);
+  return { by, left, first, more, done: left <= 10, full: more < Math.min(left, exKcal('walk', 10)) || got >= Math.max(need, exKcal('walk', 60)), set: set >= more * .9, picks: burnIdeas(more) };
+}
+function burnIdeas(kcal) { // walking, and what you do most
+  const n = {}; for (let i = 0; i < 30; i++) for (const e of doneList(shift(today(), -i))) if (EX[e.x] && !EX[e.x].off && EX[e.x].met >= 2.5 && EX[e.x].g !== 'strength') n[e.x] = (n[e.x] || 0) + 1;
+  return [...new Set(['walk', ...Object.keys(n).sort((a, b) => n[b] - n[a]), 'zumba', 'march'])].slice(0, 3).map(x => ({ x, min: Math.max(5, Math.min(60, Math.ceil(kcal / exKcal(x, 100) * 100 / 5) * 5)) }));
+}
+function overText(o) {
+  if (o.full) return 'You’ve already moved a lot today, so rest now. One day won’t undo your progress.';
+  if (o.set) return `The exercise on your list ${o.more >= (o.first + o.left) * .95 ? 'covers it' : 'is enough for today'}. Tick it when you’re done.`;
+  const late = new Date().getHours(), w = o.picks[0].min; return `About ${w} minutes of brisk walking ${o.more >= (o.first + o.left) * .95 ? o.first > 10 ? 'covers today’s exercise and the extra' : 'burns it off' : 'is enough for one day, so leave the rest'}. ${late >= 21 || late < 5 ? 'It’s late, so resting is fine too.' : 'It’s up to you. One day won’t undo your progress.'}`;
+}
+const overPicks = o => o.full || o.set ? '' : ideaRows(o.picks);
+const ideaRows = l => `<div class="burnoff">${l.map(e => `<button data-burnoff="${e.x}" data-min="${e.min}">${ic(EX[e.x].i, 'chip')}<span><b>${EX[e.x].n}</b><small>${e.min} min, about ${fmt(exKcal(e.x, e.min))} calories</small></span>${ic('plus')}</button>`).join('')}</div>`;
+function overCard(o) {
+  if (o.done) return `<div class="note great"><p><strong>👏 You burned off the extra.</strong> You ate ${fmt(o.by)} over your target and exercised enough to cover it.</p></div>`;
+  return `<div class="note lazy"><p><strong>You’re ${fmt(o.left)} calories over your target.</strong> ${overText(o)}</p>${overPicks(o)}${o.full || o.set ? '' : '<div class="acts"><button class="link" data-do="addex">Choose another exercise</button></div>'}</div>`;
+}
+let askedOver = null, overT = 0;
+function nudgeOver() { // asks once a day, after the screen has settled
+  clearTimeout(overT); overT = setTimeout(() => {
+    let o; if (askedOver === null) try { askedOver = localStorage.getItem('sabay.over') || ''; } catch (e) { askedOver = ''; }
+    if (askedOver === today() || document.hidden || tab !== 'today' || day !== today() || document.querySelector('dialog[open]') || $('#party') || !(o = overBy()) || o.done || o.full || o.set || o.left < 50) return;
+    askedOver = today(); try { localStorage.setItem('sabay.over', askedOver); } catch (e) { /* asks again next time */ }
+    const d = sheet(`<div class="stack"><h1 style="font-size:1.5rem">You’re ${fmt(o.left)} calories over your target</h1><p>${overText(o)}</p>${overPicks(o)}<button class="link" data-do="addex">Choose another exercise</button><button class="btn quiet" id="nn">Not now</button></div>`, 'Over your target'); $('#nn', d).onclick = () => d.close();
+  }, 1500);
+}
+document.addEventListener('close', () => { if (S.profile) nudgeOver(); }, true);
+document.addEventListener('click', e => { const b = e.target.closest('[data-burnoff]'); if (!b) return; if ($('#sheet').open) $('#sheet').close(); addPick(b.dataset.burnoff, +b.dataset.min); });
 /* ---------- was it a good day? ---------- */
 const aim = () => { const g = S.goal, p = S.profile; if (g) return g.done || reached(g, p) ? 'keep' : g.up ? 'gain' : 'lose'; const x = plan(p); return x.target < x.burn - 20 ? 'lose' : 'keep'; };
 const aimOn = k => (k < today() && S.plan[k] && S.plan[k].m) || aim();
@@ -346,8 +382,8 @@ function verdict(k, st, pl, list) {
   const up = aimOn(k) === 'gain';
   if (isToday) {
     const mk = dayMark(k); if (isGood(mk.s)) return `<div class="goodday ${mk.s}"><span aria-hidden="true">${MARK[mk.s][0]}</span><p><strong>${mk.s === 'best' ? 'Great day so far!' : 'Good day so far!'}</strong> ${markText(mk)} Finish like this to keep it.</p></div>`;
-    if (st.s === 'in') return '<p><strong class="good">You’re on target today.</strong></p>';
-    if (st.s === 'over') return up ? '<p><strong class="over">A bit more than planned.</strong> That’s fine while you’re gaining.</p>' : '<p><strong class="over">Over for today.</strong> One day won’t undo your progress. Exercise adds more room.</p>';
+    if (st.s === 'in') return overBy(k) && !overBy(k).done ? '' : '<p><strong class="good">You’re on target today.</strong></p>';
+    if (st.s === 'over') return up ? '<p><strong class="over">A bit more than planned.</strong> That’s fine while you’re gaining.</p>' : `<p><strong class="over">Over for today.</strong> ${overBy(k) ? '' : 'One day won’t undo your progress.'}</p>`;
     const gap = planFor(k).burn + Math.max(needOn(k), moved(k)) - allow(k);
     return up && gap < 0 ? `<p class="soft">Finish your calories today to gain. That’s about ${fmt(-gap)} more than you burn.</p>` : gap > 0 ? `<p class="soft">Eat up to your target${needOn(k) > moved(k) ? ' and do today’s exercise' : ''} for a deficit of about ${fmt(gap)}.</p>` : '';
   }
@@ -386,6 +422,7 @@ function burnStat(k) {
 }
 const days = n => `${n} day${n === 1 ? '' : 's'}`;
 function effort(k) { // praise, or a nudge about skipped exercise
+  const o = overBy(k); if (o) return overCard(o);
   const b = dayBook(k), got = moved(k), a = ask(k), lose = losing();
   if (!lose) return got ? `<div class="note great"><p><strong>💪 Great job moving today!</strong> You burned ${fmt(got)} calories, so you can eat ${fmt(got)} more and still ${aim() === 'gain' ? 'gain' : 'stay on target'}.</p></div>` : '';
   const left = Math.round(b.owe + b.need - got);
@@ -403,7 +440,7 @@ function openLeft() {
   const k = day, b = dayBook(k), pl = planFor(k), got = moved(k), ate = total(entries(k)), can = allow(k), left = can - ate, up = aimOn(k) === 'gain';
   const d = sheet(`<div class="stack"><h1 style="font-size:1.5rem">${left >= 0 ? `${fmt(left)} calories ${up ? 'to go' : 'left'}` : up ? `Goal reached, plus ${fmt(-left)} extra 💪` : `${fmt(-left)} calories over`}</h1>
   <dl class="path math">${sumRow('🎯 Your daily target', fmt(pl.target))}${sumRow(up ? '🔥 Refuel after exercise' : '🔥 Earned with exercise', '+' + fmt(b.earned), 'plusrow')}${sumRow(up ? 'Eat today' : 'You can eat', fmt(can), 'sumrow')}${sumRow('🍽️ Eaten so far', '−' + fmt(ate))}${sumRow(left >= 0 ? up ? 'To go' : 'Left' : up ? 'Extra' : 'Over', fmt(Math.abs(left)), 'sumrow')}</dl>
-  ${up && k === today() ? easyFood(4) : ''}<section><h2>How exercise adds food</h2>${got || b.need || b.owe ? `<dl class="path math">${sumRow('Burned with exercise', fmt(got))}${b.need ? sumRow('Needed for your goal', '−' + fmt(b.need)) : ''}${b.owe ? sumRow('Owed from skipped days', '−' + fmt(b.owe)) : ''}${sumRow('Earned', fmt(b.earned), 'sumrow')}</dl>` : ''}
+  ${up && k === today() ? easyFood(4) : ''}<section><h2>How exercise adds food</h2>${got || b.need || b.owe ? `<dl class="path math">${sumRow('Burned with exercise', fmt(got))}${b.need ? sumRow('Needed for your goal', '−' + fmt(b.need)) : ''}${b.earned ? b.paid ? sumRow('Paid back for skipped days', '−' + fmt(b.paid)) : '' : b.owe ? sumRow('Owed from skipped days', '−' + fmt(b.owe)) : ''}${sumRow('Earned', fmt(b.earned), 'sumrow')}</dl>` : ''}
   <p class="soft">${b.need || b.owe ? got < b.need + b.owe ? `Burn more than ${fmt(b.need + b.owe)} and every extra calorie is yours to eat. Craving something? Burn it first.` : 'Everything you burn from here is added to what you can eat today.' : 'Every calorie you burn with exercise is added to what you can eat today.'}</p></section>
   <p class="soft small">Your target is the ${fmt(pl.burn)} your body burns by itself${up ? `, plus ${fmt(pl.target - pl.burn)} to gain weight` : pl.burn > pl.target ? `, minus ${fmt(pl.burn - pl.target)} to lose weight` : ', which keeps your weight steady'}. Exercise numbers are estimates.</p>
   ${k === today() ? `<button class="btn" data-do="${up ? 'addfood' : 'addex'}">${up ? 'Add food' : 'Add an exercise'}</button><button class="link" id="ok" style="text-align:center">Close</button>` : '<button class="btn" id="ok">Got it</button>'}</div>`, 'Calories'); $('#ok', d).onclick = () => d.close();
@@ -419,11 +456,11 @@ function addEasy(i, q) {
   S.log[k] = [...entries(k), e]; remember(i); stamp(k); if (!save()) return; if ($('#sheet').open) $('#sheet').close(); render(); react('eat'); toast(`${f.n} added, ${fmt(e.k)} calories`, 'Undo', () => { S.log[k] = S.log[k].filter(x => x.id !== e.id); save(); render(); });
 }
 function openBurn() {
-  const k = day, now = k === today(), pl = planFor(k), b = dayBook(k), a = ask(k), got = moved(k), p = S.profile, lose = losing() || !!needOn(k), sg = suggested(k).filter(e => EX[e.x].met), rest0 = 10 * p.kg + 6.25 * p.cm - 5 * ageOf(p) + (p.sex === 'm' ? 5 : -161), net = pl.burn + b.need - pl.target, exact = Math.abs(sg.reduce((t, e) => t + exKcal(e.x, e.min), 0) - b.need) < 2;
+  const k = day, now = k === today(), pl = planFor(k), b = dayBook(k), a = ask(k), got = moved(k), p = S.profile, lose = losing() || !!needOn(k), sg = [...planned(k), ...extras(k)].map(e => (e.slot != null && doneFor(k, e.slot)) || e).filter(e => EX[e.x].met).map(e => ({ x: e.x, min: e.min })), rest0 = 10 * p.kg + 6.25 * p.cm - 5 * ageOf(p) + (p.sex === 'm' ? 5 : -161), net = pl.burn + b.need - pl.target, exact = Math.abs(sg.reduce((t, e) => t + exKcal(e.x, e.min), 0) - b.need) < 2;
   const d = sheet(`<div class="stack"><h1 style="font-size:1.5rem">${lose ? a ? `Burn needed${now ? ' today' : ''}: ${fmt(a)}` : 'Rest day' : `Burned${now ? ' today' : ''}: ${fmt(got)}`}</h1>
   ${lose ? a ? `<p>${got >= a * .95 ? `<strong class="good">Done! You burned ${fmt(got)}.</strong>` : got ? `You’ve burned ${fmt(got)}, so <strong>${fmt(a - got)} to go</strong>.` : 'This is the exercise that keeps you on your goal date.'}</p>` : '<p>No exercise needed. Your body recovers today.</p>' : '<p>Your goal doesn’t need a set amount of exercise. Anything you burn is added to what you can eat, and it keeps you healthy.</p>'}
-  ${lose && a ? `<section><h2>How we get ${fmt(a)}</h2><dl class="path math">${exact ? sg.map(e => sumRow(`${EX[e.x].n}, ${e.min} min`, fmt(exKcal(e.x, e.min)))).join('') : sumRow('That day’s exercise', fmt(b.need))}${b.extra ? sumRow('⚠️ Catch-up from skipped days', '+' + fmt(b.extra)) : ''}${sumRow('Burn needed', fmt(a), 'sumrow')}</dl>
-  ${exact && sg[0] ? `<p class="soft small">${EX[sg[0].x].n}: effort ${EX[sg[0].x].met} × 3.5 × ${p.kg} kg ÷ 200 × ${sg[0].min} min = ${fmt(exKcal(sg[0].x, sg[0].min))}. Any exercise that burns the same counts.</p>` : ''}${b.owe - b.extra > 5 ? `<p class="soft small">You owe ${fmt(b.owe)} in total. The app adds at most double a day, up to about 90 minutes of walking, so you don’t get hurt.</p>` : ''}</section>` : ''}
+  ${lose && a ? `<section><h2>How we get ${fmt(a)}</h2><dl class="path math">${exact ? sg.map(e => sumRow(`${EX[e.x].n}, ${e.min} min`, fmt(exKcal(e.x, e.min)))).join('') : sumRow('Your plan for this day', fmt(b.need))}${b.extra ? sumRow('⚠️ Catch-up from skipped days', '+' + fmt(b.extra)) : ''}${sumRow('Burn needed', fmt(a), 'sumrow')}</dl>
+  ${exact && sg[0] ? `<p class="soft small">${EX[sg[0].x].n}: effort ${EX[sg[0].x].met} × 3.5 × ${p.kg} kg ÷ 200 × ${sg[0].min} min = ${fmt(exKcal(sg[0].x, sg[0].min))}. Any exercise that burns the same counts.</p>` : '<p class="soft small">Any exercise counts. You choose which one.</p>'}${b.owe - b.extra > 5 ? `<p class="soft small">You owe ${fmt(b.owe)} in total. The app adds at most double a day, up to about 90 minutes of walking, so you don’t get hurt.</p>` : ''}</section>` : ''}
   <section><h2>${lose ? 'Why this amount' : 'Your whole day'}</h2><dl class="path math">${sumRow('❤️ Burned automatically', fmt(pl.burn))}${lose ? sumRow('🔥 Exercise', '+' + fmt(b.need)) : ''}${sumRow('🍽️ Food target', '−' + fmt(pl.target))}${net >= 0 ? sumRow(lose || net ? 'Your deficit for the day' : 'Difference', fmt(net), 'sumrow') : sumRow('Your surplus for the day', fmt(-net), 'sumrow')}</dl>
   <p class="soft">${net > 0 ? `About ${fmt(KCAL_KG)} calories of deficit is 1 kg, so days like this take you to your goal${S.goal && S.goal.due && !S.goal.done ? ` around ${longDate(S.goal.due)}` : ''}.` : net < 0 ? `About ${fmt(KCAL_KG)} calories of surplus is 1 kg.` : 'Eating what you burn keeps your weight steady.'}</p></section>
   <details><summary>Where the ${fmt(pl.burn)} comes from</summary><p class="soft">Your body burns this by itself: breathing, heartbeat, keeping warm and your usual activity.</p><p class="soft small" style="margin-top:.5rem">10 × ${p.kg} kg + 6.25 × ${p.cm} cm − 5 × ${ageOf(p)} years ${p.sex === 'm' ? '+ 5' : '− 161'} = ${fmt(rest0)} at rest. Times ${ACT[p.act][0]} for “${ACT[p.act][1].toLowerCase()}” = ${fmt(autoBurn(p))}.</p></details>
@@ -505,7 +542,7 @@ function render() {
   v.innerHTML = ({ settings: viewSettings, move: viewMove, goal: viewGoal, today: viewToday, pet: viewPet })[tab]();
   if (tab !== 'today' && tab !== 'settings' && !(tab === 'pet' && S.game.pet && !plain())) v.insertAdjacentHTML('afterbegin', `<button class="gear" data-tab="settings" aria-label="Settings">${ic('settings')}</button>`);
   navLook(); if (tab === 'pet' && S.game.pet && !plain()) park.start($('#parkpet')); else park.stop(); drawBuddy();
-  checkWins();
+  checkWins(); if (tab === 'today') nudgeOver();
   nav.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
 function navLook() { const b = $('#tabs [data-tab=pet]'), w = plain() ? 'Fit Fam' : 'Pet'; if (b.dataset.w === w) return; b.dataset.w = w; b.innerHTML = `<span>${ic(plain() ? 'heart-handshake' : 'paw')}</span>${w}`; }

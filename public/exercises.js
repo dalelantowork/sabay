@@ -129,5 +129,21 @@ function find(q, names) {
 }
 // for the list while typing: every word typed has to start some word of the name
 function match(q, n, a = []) { const ws = norm(q).split(' ').filter(Boolean), t = ' ' + norm([n, ...a].join(' ')); return ws.every(w => t.includes(' ' + w) || t.includes(' ' + stem(w)) || (w.length > 4 && t.split(' ').some(v => gap(w, v) <= 1))); }
-root.FIT = { CATS, MORE, FIRST, clean, words, key, find, match, score };
+/* ---------- YouTube workouts ---------- */
+const yt = s => (String(s).match(/^\s*(?:https?:\/\/)?(?:(?:www|m|music)\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})(?![\w-])/i) || [])[1] || null;
+const mins = t => { const h = String(t).match(/(?<![\d.])(\d(?:\.\d)?|one|an)[\s-]*(?:hours?|hrs?)\b/i), m = String(t).match(/\b(\d{1,3})[\s-]*(?:minutes?|mins?)\b/i), v = (h ? +h[1] || 1 : 0) * 60 + (m ? +m[1] : 0); return v >= 3 && v <= 180 ? Math.max(5, Math.round(v)) : null; };
+const claim = t => { const m = String(t).match(/\b(\d{2,4})[\s-]*(?:calories?|kcals?|cals?)\b/i); return m ? +m[1] : null; };
+const KIND = [ // what a title is about -> the listed exercise with about the same effort
+  [/\b(power|vinyasa|ashtanga)\b.*\byoga\b/, 'power'], [/\byoga\b/, 'yoga'], [/\bpilates|barre\b/, 'pilates'], [/\btai ?chi|qi ?gong\b/, 'taichi'], [/\bzumba\b/, 'zumba'], [/\bkick ?box|muay thai|tae ?bo\b/, 'kickbox'],
+  [/\b(hiit|tabata|insanity|high intensity)\b/, 'hiit'], [/\bsteps? (aerobics|workout)\b/, 'step'], [/\b(walk|walking|steps)\b/, 'march', 1], [/\bbox(ing)?\b/, 'shadow', 1], [/\bdanc(e|ing)|k-?pop\b/, 'hiphop', 1], [/\bstretch(es|ing)?|mobility|flexibility\b/, 'yoga', 1],
+  [/\b(abs|six pack|core)\b/, 'crunch', 1], [/\bresistance bands?\b/, 'band', 1], [/\b(dumbbells?|kettlebells?|strength|upper body|lower body|glutes?|legs?|arms?|chest|booty|toning)\b/, 'dumbbell', 1], [/\b(aerobics?|low impact)\b/, 'aero'],
+  [/\b(calisthenics|cardio workout|full body|fat burn(ing|er)?|workouts?|exercises?|work out|ehersisyo)\b/, 'circuit']
+], SURE = /\b(workouts?|exercises?|cardio|routine|follow along|class|session|training|minutes?|mins?|at home|ehersisyo)\b/, NOPE = /\b(music|playlist|songs?|mix|podcast|reacts?|reaction|review|fails?|funny|prank|highlights|trailer|vlog|asmr|mukbang|recipes?|cook(ing)?|official (video|mv)|lyrics|news|gameplay|haul|unboxing|supplements?|what i eat|meal prep)\b/;
+function workout(title) { // is this the title of a workout to follow? -> the listed exercise it's like, and how long it takes
+  const t = String(title).toLowerCase().replace(/[^\w\s-]+/g, ' ').replace(/\s+/g, ' '); if (NOPE.test(t)) return null; const hit = KIND.find(([r, , ask]) => r.test(t) && (!ask || SURE.test(t))); return hit ? { like: hit[1], min: mins(title) } : null;
+}
+function brief(title) { // a short name from a long title
+  let t = clean(String(title).replace(/[\p{Extended_Pictographic}\uFE0F\u200D#]/gu, ''), 120).split(/\s*[|•–—(\[]\s*|\s-\s|[!?]\s/).find(x => x.length > 5) || clean(title, 40); t = t.replace(/^.*?\b(?:with|in) (?:this|these|my|our)\s+/i, '').replace(/^burn\s+\d+\s+\w+\s+/i, ''); if (t.length > 40) t = t.slice(0, 41).replace(/\s+\S*$/, ''); return clean(t.replace(/(\s+(for|with|and|to|the|a|an|of|in|at|on|your|no))+$/i, ''), 40);
+}
+root.FIT = { yt, mins, claim, workout, brief, CATS, MORE, FIRST, clean, words, key, find, match, score };
 })(typeof self === 'undefined' ? globalThis : self);

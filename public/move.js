@@ -70,9 +70,9 @@ let CARDIO, STRENGTH; const relist = () => { const on = Object.keys(EX).filter(x
 const OWNICON = { run: 'walk', cardio: 'activity', str: 'barbell', sport: 'ball-football', dance: 'music', flex: 'yoga', life: 'home' };
 function cleanOwn(o) { // an exercise someone added, with only the parts and characters we expect
   const c = FIT.clean, num = (v, lo, hi) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo; }, l = (v, n) => (Array.isArray(v) ? v : []).map(x => c(x, 220)).filter(Boolean).slice(0, n); if (!o || !/^u[0-9a-f]{10}$/.test(o.id) || !c(o.n, 40) || !OWNICON[o.c] || !l(o.how, 7).length) return null;
-  return { id: o.id, n: c(o.n, 40), c: o.c, met: num(o.met, .3, 9), d: Math.round(num(o.d, 5, 60)), need: c(o.need), feel: c(o.feel), warm: c(o.warm), cool: c(o.cool), how: l(o.how, 7), tips: l(o.tips, 4), mus: c(o.mus, 100) || undefined, care: c(o.care) || undefined, a: l(o.a, 3), src: o.src && /^https:\/\//.test(o.src.u) ? { t: c(o.src.t, 100), u: encodeURI(decodeURI(String(o.src.u).slice(0, 400))).replace(/['"<>]/g, '') } : undefined, off: o.off ? true : undefined };
+  return { id: o.id, n: c(o.n, 40), c: o.c, met: num(o.met, .3, 9), d: Math.round(num(o.d, 5, 180)), yt: /^[\w-]{11}$/.test(o.yt) ? o.yt : undefined, vt: c(o.vt, 120) || undefined, by: c(o.by, 60) || undefined, need: c(o.need), feel: c(o.feel), warm: c(o.warm), cool: c(o.cool), how: l(o.how, 7), tips: l(o.tips, 4), mus: c(o.mus, 100) || undefined, care: c(o.care) || undefined, a: l(o.a, 3), src: o.src && /^https:\/\//.test(o.src.u) ? { t: c(o.src.t, 100), u: encodeURI(decodeURI(String(o.src.u).slice(0, 400))).replace(/['"<>]/g, '') } : undefined, off: o.off ? true : undefined };
 }
-function useOwn(list) { for (const o of list) EX[o.id] = { ...o, i: OWNICON[o.c], g: o.c === 'str' ? 'strength' : 'cardio', q: o.n + ' for beginners proper form', main: 'Follow the steps above at a pace that feels right. Rest when you need to.', mine: 1 }; relist(); }
+function useOwn(list) { for (const o of list) EX[o.id] = { ...o, i: OWNICON[o.c], g: o.c === 'str' ? 'strength' : 'cardio', q: o.vt || o.n + ' for beginners proper form', main: o.yt ? 'Follow the video. Rest when you need to.' : 'Follow the steps above at a pace that feels right. Rest when you need to.', mine: 1 }; relist(); }
 const five = n => Math.round(n / 5) * 5;
 const RAMP = [.5, .65, .8]; // first three weeks are shorter
 const weekMin = (T, w) => w < 3 ? Math.max(15, five(T * RAMP[w])) : T;
@@ -95,23 +95,23 @@ const metWeek = (() => { const c = {}; return (style, T, w, add = 0) => { const 
 const moveRate = (mv, kg, w) => mv && mv.style !== 'none' ? metWeek(mv.style, mv.T, w, mv.add) * 3.5 * kg / 200 / 7 * (mv.f ?? 1) : 0;
 const exKcal = (x, min, kg = S.profile.kg) => Math.round(EX[x].met * 3.5 * kg / 200 * min);
 
-// The app's own suggestion for a day. It sets how much to burn, whatever exercise is chosen.
+// What the plan is worth on a day. It only sets how much to burn. The exercise itself is always chosen by the person.
 function suggested(k) {
   const m = S.move; if (!m || k < m.start) return [];
   const w = Math.floor(daysBetween(m.start, k) / 7);
   return template(m.style, weekMin(m.T, w), w < 3 ? 0 : m.add || 0)[dparse(k).getDay()].map(([x, min], slot) => ({ x, min, slot }));
 }
 const dayGoal = k => suggested(k).reduce((a, e) => a + exKcal(e.x, e.min), 0);
-function planned(k) { // what you chose for this day, or every week on this day, or the suggestion
+// The day's goal follows what you chose when that's close to the plan (63 instead of 53). A much bigger choice keeps the plan's number, so the rest is earned as food.
+function dayNeed(k) {
+  const base = dayGoal(k); let t = 0; if (!base) return 0;
+  for (const e of [...planned(k), ...extras(k)]) { const d = e.slot == null ? e : doneFor(k, e.slot); t += d ? d.k : exKcal(e.x, e.min); if (t >= base * .95) return t <= base * 1.25 ? t : base; }
+  return base;
+}
+function planned(k) { // what you chose for this day, or every week on this day. Nothing is chosen for you
   if (S.picks[k]) return S.picks[k];
-  const m = S.move, sg = suggested(k); if (!m || !sg.length) return sg;
-  const dow = dparse(k).getDay(), wk = m.week && m.week[dow];
-  if (wk) return allot(wk, dayGoal(k) || typical()).map((e, slot) => ({ ...e, slot }));
-  return sg.map(({ x, min, slot }) => {
-    const to = m.swap[k + ':' + slot] || m.pref[dow + ':' + slot];
-    if (to && to !== x && EX[to] && EX[to].g === EX[x].g) { min = likeFor(x, min, to); x = to; }
-    return { x, min, slot };
-  });
+  const m = S.move, wk = m && k >= m.start && m.week && m.week[dparse(k).getDay()];
+  return wk ? allot(wk, dayGoal(k) || typical()).map((e, slot) => ({ ...e, slot })) : [];
 }
 const typical = () => S.move ? Math.round(weekDays(today()).reduce((a, d) => a + dayGoal(d), 0) / 6) || exKcal('walk', 30) : exKcal('walk', 30);
 // Share a burn goal between the chosen exercises. Strength stays at 20 minutes, the rest split what's left.
@@ -130,7 +130,7 @@ const work = k => planned(k).filter(e => EX[e.x].met > 0);
 function streak() {
   const ks = Object.keys(S.moves).filter(k => S.moves[k].length && k <= today()).sort(); let n = 0, best = 0, gap = 0, hit = false; if (!ks.length) return { n, best, hit };
   for (let k = ks[0]; k <= today(); k = shift(k, 1)) {
-    const inPlan = S.move && k >= S.move.start, g = (S.plan[k] && k < today() && S.plan[k].need) || (inPlan ? dayGoal(k) : 0), min = doneList(k).filter(e => EX[e.x].met).reduce((a, e) => a + e.min, 0);
+    const inPlan = S.move && k >= S.move.start, g = (S.plan[k] && k < today() && S.plan[k].need) || (inPlan ? dayNeed(k) : 0), min = doneList(k).filter(e => EX[e.x].met).reduce((a, e) => a + e.min, 0);
     hit = g ? moved(k) >= g * .95 : min >= 10;
     if (hit) { n++; gap = 0; best = Math.max(best, n); } else if (k < today()) { if (g) n = 0; else if (!inPlan && ++gap > 2) n = 0; }
   }
@@ -164,13 +164,18 @@ function burnBar(k) {
   const goal = ask(k), got = moved(k), more = earned(k); if (!goal) return '';
   return `<div class="burnbar"><div class="track" role="img" aria-label="${fmt(got)} of ${fmt(goal)} exercise calories"><i style="width:${Math.min(100, Math.round(got / goal * 100))}%"></i></div><p class="soft small">${got >= goal * .95 ? `<strong class="good">Exercise goal done. 🎉</strong> You burned ${fmt(got)} calories${more ? ` and can eat ${fmt(more)} more` : ''}.` : `${fmt(got)} of ${fmt(goal)} calories burned with exercise${dayBook(k).extra ? `, including ${fmt(dayBook(k).extra)} catch-up` : ''}`}</p></div>`;
 }
+function chooser(k) { // nothing chosen yet: offer a few ideas, add nothing
+  const left = Math.round(ask(k) - moved(k)); if (k !== today() || left <= 5 || planned(k).some(e => !doneFor(k, e.slot))) return '';
+  return `<div class="choose"><p><strong>${moved(k) ? 'Keep going?' : 'What do you feel like doing?'}</strong> Pick anything you like. About ${fmt(left)} calories covers today.</p>${overBy(k) && !overBy(k).done ? '' : ideaRows(burnIdeas(left))}</div>`;
+}
+const weekDay = d => { const n = dparse(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); return movesOn(d, n) || `<p class="wkday"><span>${n}</span><span>${!dayGoal(d) ? 'Rest day' : d > today() ? `Your choice, about ${fmt(dayGoal(d))} calories` : 'No exercise'}</span></p>`; };
 function moveCard(k) {
   const now = k === today(), rows = movesOn(k);
   const goal = ask(k), n = daysBetween('2026-01-01', k);
   const ex = [0, 1, 2].map(i => EXTRAS[(n * 3 + i) % EXTRAS.length]);
   const more = `<div class="exadd"><button class="btn quiet" data-do="addex">${ic('plus')} Add an exercise</button>${now ? `${doneList(k).filter(e => EX[e.x].met).reduce((t, e) => t + e.min, 0) >= 90 ? '<p class="soft small">You’ve done 90 minutes or more today. That’s plenty, so rest if you’re tired.</p>' : ''}<div class="hint"><h3>${ic('bulb')} ${losing() ? 'Quick ways to earn extra food' : 'Quick ideas'}</h3><div class="extras">${ex.map(([x, m, t]) => `<button data-more="${x}|${m}">${ic(EX[x].i)}<span>${t}<small>${m} min, about ${exKcal(x, m)} calories</small></span>${ic('plus')}</button>`).join('')}</div></div>` : ''}</div>`;
   return `<section class="meal"><header>${ic('activity')}<h2>${now ? 'Today’s exercise' : 'Exercise'}</h2><button class="link" data-do="addex">Add</button></header>
-  ${burnBar(k)}${!goal && now ? `<p class="soft small" style="padding-top:.625rem">${S.move ? 'Rest day. Your body recovers today, but you can choose an exercise if you feel like moving.' : 'Choose what you feel like doing. What you burn is added to what you can eat today.'}</p>` : ''}${rows || '<p class="soft" style="padding-top:.75rem">No exercise here yet.</p>'}${more}</section>${now && !dayBook(k).owe ? onDate() : ''}`;
+  ${burnBar(k)}${!goal && now ? `<p class="soft small" style="padding-top:.625rem">${S.move ? 'Rest day. Your body recovers today, but you can choose an exercise if you feel like moving.' : 'Choose what you feel like doing. What you burn is added to what you can eat today.'}</p>` : ''}${rows || (now && goal ? '' : '<p class="soft" style="padding-top:.75rem">No exercise here yet.</p>')}${chooser(k)}${more}</section>${now && !dayBook(k).owe ? onDate() : ''}`;
 }
 // Are we still heading for the goal date? If not, work out the smallest change that fixes it.
 function slip() {
@@ -201,54 +206,71 @@ const namesNow = () => Object.keys(EX).filter(x => !EX[x].off).map(x => [x, EX[x
 const howMany = () => CARDIO.length + STRENGTH.length + 1;
 let exCat = 'all';
 function openAdd(k, look) { // search the list and add one, or just look at the steps. Nothing already there is replaced
-  const now = k === today(), left = now ? ask(k) - moved(k) : 0; let min = left > 0 ? Math.max(10, Math.min(60, five(left / exKcal('walk', 100) * 100))) : 30, q = '';
-  let own = true; const mins = x => look || (own && EX[x].g === 'strength') ? EX[x].d || (EX[x].g === 'strength' ? 20 : 30) : min, // strength keeps its usual time until you change it
+  const now = k === today(), over = look ? null : overBy(k), burn = over && !over.done && !over.full ? over.more : 0, left = burn || (now ? ask(k) - moved(k) : 0); let min = left > 0 ? Math.max(10, Math.min(60, five(left / exKcal('walk', 100) * 100))) : 30, q = '';
+  let own = true; const mins = x => look || (own && (EX[x].g === 'strength' || EX[x].vt)) ? EX[x].d || (EX[x].g === 'strength' ? 20 : 30) : min, // strength keeps its usual time until you change it
      row = x => `<button class="prow addrow" data-x="${x}">${ic(EX[x].i, 'chip')}<span>${EX[x].n}<small>${EX[x].met ? `${mins(x)} min, about ${exKcal(x, mins(x))} calories` : `${mins(x)} min, easy movement`}</small></span>${ic(look ? 'chevron-right' : 'plus')}</button>`;
-  const d = sheet(`<div class="stack exlib"><div><h1 style="font-size:1.5rem">${look ? 'All exercises' : 'Add an exercise'}</h1><p class="soft">${look ? `${howMany()} to choose from. Tap one to see the steps.` : left > 5 ? `You still need about <strong>${fmt(left)}</strong> calories today.` : now ? 'Everything you add on top earns extra food.' : 'It will be saved as done for this day.'}</p></div>
-  <form class="exsearch" role="search">${ic('search')}<input id="xq" type="search" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="Search or add your own" aria-label="Search exercises, or type your own"></form>
+  const d = sheet(`<div class="stack exlib"><div><h1 style="font-size:1.5rem">${look ? 'All exercises' : 'Add an exercise'}</h1><p class="soft">${look ? `${howMany()} to choose from. Tap one to see the steps.` : burn ? `About <strong>${fmt(burn)}</strong> calories covers ${over.first > 10 ? 'today’s exercise and ' : ''}what you ate over your target.` : left > 5 ? `You still need about <strong>${fmt(left)}</strong> calories today.` : now ? 'Everything you add on top earns extra food.' : 'It will be saved as done for this day.'}</p></div>
+  <form class="exsearch" role="search">${ic('search')}<input id="xq" type="search" maxlength="150" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="Search or add your own" aria-label="Search exercises, or type your own"></form>
   ${look ? '' : '<div class="field"><div class="lab">How long</div><div class="step"><button type="button" data-n="-5" aria-label="5 minutes less">−</button><output id="am"></output><button type="button" data-n="5" aria-label="5 minutes more">+</button></div></div>'}
+  <button type="button" class="ytadd" id="yb">${ic('video', 'chip')}<span><b>Add a YouTube workout</b><small>Paste a link and we’ll check it</small></span>${ic('chevron-right')}</button>
   <div class="chips" role="group" aria-label="Kinds of exercise"></div><div id="xl"></div>${now && !look ? '<button class="link" data-do="pick" style="text-align:center">Plan several at once</button>' : ''}</div>`, look ? 'All exercises' : 'Add an exercise');
   const has = c => Object.keys(EX).some(x => !EX[x].off && (c === 'mine' ? EX[x].mine && S.own.some(o => o.id === x) : EX[x].c === c)), cats = Object.keys(FIT.CATS).filter(has); if (exCat !== 'all' && !cats.includes(exCat)) exCat = 'all';
   const draw = () => {
     if (!look) $('#am', d).textContent = `${min} min`; const f = q ? FIT.find(q, namesNow()) : null, all = Object.keys(EX).filter(x => !EX[x].off && (!EX[x].mine || S.own.some(o => o.id === x))), of = c => all.filter(x => c === 'mine' ? EX[x].mine : EX[x].c === c);
     $('.chips', d).hidden = !!q; $('.chips', d).innerHTML = [['all', 'All'], ...cats.map(c => [c, FIT.CATS[c][0]])].map(([c, n]) => `<button data-cat="${c}" aria-pressed="${exCat === c}">${n}</button>`).join('');
-    if (q) {
+    $('#yb', d).hidden = !!FIT.yt(q); $('#yb', d).style.order = q ? 9 : '';
+    if (FIT.yt(q)) $('#xl', d).innerHTML = `<button class="newex" id="nx">${ic('video')}<span>Add this YouTube workout<small>We’ll check the video and work out the calories</small></span>${ic('plus')}</button>`;
+    else if (q) {
       const hits = [...new Set([...(f.same ? [f.same] : []), ...all.filter(x => FIT.match(q, EX[x].n, [...EX[x].a, FIT.CATS[EX[x].c][0]])).sort((a, b) => FIT.match(q, EX[b].n) - FIT.match(q, EX[a].n)), ...f.near])].filter(x => all.includes(x)).slice(0, 30);
-      $('#xl', d).innerHTML = `${hits.length ? hits.map(row).join('') : '<p class="soft" style="padding:.5rem 0">Not in the list yet.</p>'}${f.same || FIT.clean(q).length < 3 ? '' : `<button class="newex" id="nx">${ic('sparkles')}<span>Add “${esc(FIT.clean(q, 50))}”<small>We’ll look it up and work out the steps and calories</small></span>${ic('plus')}</button>`}`;
+      $('#xl', d).innerHTML = `${hits.length ? hits.map(row).join('') : '<p class="soft" style="padding:.5rem 0">Not in the list yet.</p>'}${f.same || FIT.clean(q).length < 3 ? '' : `<button class="newex" id="nx">${ic('sparkles')}<span>Add “${esc(FIT.clean(q, 120))}”<small>We’ll look it up and work out the steps and calories</small></span>${ic('plus')}</button>`}`;
     } else $('#xl', d).innerHTML = (exCat === 'all' ? cats : [exCat]).map(c => `<section><h2>${FIT.CATS[c][0]}</h2>${of(c).map(row).join('')}</section>`).join('');
     const nx = $('#nx', d); if (nx) nx.onclick = () => newExercise(q, k, look);
     d.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { exCat = b.dataset.cat; draw(); });
     d.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const x = b.dataset.x, m = mins(x); if (look) { openMove(k, null, x, m); return; } d.close(); now ? addPick(x, m) : logMove(k, null, x, m); });
   }; draw();
-  $('#xq', d).oninput = e => { q = e.target.value.trim(); draw(); }; $('.exsearch', d).onsubmit = e => { e.preventDefault(); const nx = $('#nx', d); if (nx && !d.querySelector('#xl .addrow')) nx.click(); else $('#xq', d).blur(); };
+  $('#yb', d).onclick = () => openVideo(k, look); $('#xq', d).oninput = e => { q = e.target.value.trim(); draw(); }; $('.exsearch', d).onsubmit = e => { e.preventDefault(); const nx = $('#nx', d); if (nx && !d.querySelector('#xl .addrow')) nx.click(); else $('#xq', d).blur(); };
   d.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { own = false; min = Math.max(5, Math.min(180, min + +b.dataset.n)); draw(); });
 }
 /* ---------- add your own: check the list first, then look it up, then check that it's real ---------- */
-const NOTEX = { not_exercise: 'That isn’t something you can do as a workout.', unsafe: 'It isn’t safe enough to add here.', unclear: 'We couldn’t find an exercise with that name.' };
+const NOTEX = { video: 'That video doesn’t look like a workout to follow.', not_exercise: 'That isn’t something you can do as a workout.', unsafe: 'It isn’t safe enough to add here.', unclear: 'We couldn’t find an exercise with that name.' };
+const linkForm = `<form class="exsearch" id="yf">${ic('video')}<input id="yl" type="url" inputmode="url" maxlength="300" autocomplete="off" placeholder="Paste a YouTube link" aria-label="YouTube link"></form>`;
+function wireLink(d, k, look) { // the link box, used in a few places
+  const go = e => { e.preventDefault(); const v = $('#yl', d).value.trim(), er = $('#ye', d); if (FIT.yt(v)) newExercise(v, k, look); else { er.textContent = 'That doesn’t look like a YouTube link. In YouTube, tap Share, then Copy link.'; er.hidden = false; $('#yl', d).focus(); } }; $('#yf', d).onsubmit = go; const b = $('#yg', d); if (b) b.onclick = go;
+}
+function openVideo(k, look) {
+  const d = sheet(`<div class="stack newx"><h1 style="font-size:1.5rem">Add a YouTube workout</h1><p>In YouTube, tap <strong>Share</strong>, then <strong>Copy link</strong>. Paste it here.</p>${linkForm}<p class="err" id="ye" role="alert" hidden></p><button class="btn" id="yg">Check this video</button><button class="link" id="bk">Back to the list</button></div>`, 'Add a YouTube workout'); wireLink(d, k, look); $('#bk', d).onclick = () => openAdd(k, look); $('#yl', d).focus();
+}
 async function newExercise(raw, k, look, sure) {
-  const text = FIT.clean(raw, 50), back = () => { openAdd(k, look); }, useIt = x => { const now = k === today(), min = EX[x].d || (EX[x].g === 'strength' ? 20 : 30); if (look) { openMove(k, null, x, min); return; } $('#sheet').close(); now ? addPick(x, min) : logMove(k, null, x, min); };
+  const vid = FIT.yt(raw), text = vid ? '' : FIT.clean(raw, 120), back = () => { openAdd(k, look); }, useIt = x => { const now = k === today(), min = EX[x].d || (EX[x].g === 'strength' ? 20 : 30); if (look) { openMove(k, null, x, min); return; } $('#sheet').close(); now ? addPick(x, min) : logMove(k, null, x, min); };
   const card = (x, e = EX[x]) => `<div class="exmatch">${ic(e.i || OWNICON[e.c], 'chip')}<span><b>${e.n}</b><small>${e.d || 30} min, about ${Math.round(e.met * 3.5 * S.profile.kg / 200 * (e.d || 30))} calories</small></span><button class="btn" data-use="${x}">Use this</button></div>`;
   const show = (html, label) => { const d = sheet(`<div class="stack newx">${html}</div>`, label); const b = $('#bk', d); if (b) b.onclick = back; return d; };
   const alike = (xs, known = {}) => { const d = show(`<h1 style="font-size:1.5rem">Is it one of these?</h1><p>“${esc(text)}” looks like ${xs.length > 1 ? 'these exercises' : 'an exercise'} we already have.</p><div>${xs.map(x => card(x, known[x])).join('')}</div><button class="btn quiet" id="no">No, mine is different</button><button class="link" id="bk">Back to the list</button>`, 'Similar exercises'); d.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { const x = b.dataset.use; if (known[x]) keepOwn(known[x]); useIt(x); }); $('#no', d).onclick = () => newExercise(text, k, look, true); };
-  const same = x => { const d = show(`<h1 style="font-size:1.5rem">You already have this one</h1><p>“${esc(text)}” is in the list${FIT.clean(text).toLowerCase() === EX[x].n.toLowerCase() ? '' : ` as ${EX[x].n}`}.</p>${card(x)}<button class="link" id="bk">Back to the list</button>`, 'Already in the list'); $('[data-use]', d).onclick = () => useIt(x); };
-  const f = FIT.find(text, namesNow()); if (f.same) { const o = S.own.find(z => z.id === f.same); if (EX[f.same].mine && !o) keepOwn({ ...EX[f.same] }); same(f.same); return; } if (!sure && f.near.length) { alike(f.near.slice(0, 3)); return; }
+  const same = x => { const d = show(`<h1 style="font-size:1.5rem">You already have this one</h1><p>${vid ? 'This video is already in your list' : `“${esc(text)}” is in the list`}${vid ||FIT.clean(text).toLowerCase() === EX[x].n.toLowerCase() ? '' : ` as ${EX[x].n}`}.</p>${card(x)}${vid ? '' : '<button class="btn quiet" id="yb">Add a YouTube workout instead</button>'}<button class="link" id="bk">Back to the list</button>`, 'Already in the list'); $('[data-use]', d).onclick = () => useIt(x); const y = $('#yb', d); if (y) y.onclick = () => openVideo(k, look); };
+  if (vid) { const o = S.own.find(z => z.yt === vid); if (o) { if (o.off) keepOwn(o); same(o.id); return; } }
+  const f = vid ? { near: [] } : FIT.find(text, namesNow()); if (f.same) { const o = S.own.find(z => z.id === f.same); if (EX[f.same].mine && !o) keepOwn({ ...EX[f.same] }); same(f.same); return; } if (!sure && !(FIT.workout(text) && text.split(' ').length > 4) && f.near.length) { alike(f.near.slice(0, 3)); return; }
   if (!me && !self.DEMO) { const d = show('<h1 style="font-size:1.5rem">Log in to add your own</h1><p>Looking up a new exercise needs an account and internet.</p><button class="btn" id="li">Log in</button><button class="link" id="bk">Back to the list</button>', 'Log in'); $('#li', d).onclick = () => openGate('login'); return; }
-  const w = show(`<h1 style="font-size:1.5rem">Looking up “${esc(text)}”</h1><div class="hunt">${plain() ? ic('world-search', 'chip xl') : S.game.pet ? petArt({ act: 'run', days: fullDays() }) : ''}</div><ol class="find"><li class="ok">${ic('check')}Not in your list yet</li><li>${ic('world-search')}Searching online</li><li>${ic('flame')}Working out the minutes, calories and steps</li><li>${ic('shield-check')}Checking that it’s a real, safe exercise</li></ol><p class="soft small">This can take up to a minute.</p>`, 'Looking it up'), token = w.firstChild;
-  let r; try { r = await api('exercise', { text, sure: !!sure }, 90000); } catch (e) { if (w.contains(token)) { const d = show(`<h1 style="font-size:1.5rem">Couldn’t look it up</h1><p>${esc(e.message)}</p><button class="btn" id="re">Try again</button><button class="link" id="bk">Back to the list</button>`, 'Couldn’t look it up'); $('#re', d).onclick = () => newExercise(text, k, look, sure); } return; }
+  const w = show(`<h1 style="font-size:1.5rem">Looking up ${vid ? 'your video' : `“${esc(text)}”`}</h1><div class="hunt">${plain() ? ic('world-search', 'chip xl') : S.game.pet ? petArt({ act: 'run', days: fullDays() }) : ''}</div><ol class="find"><li class="ok">${ic('check')}Not in your list yet</li><li>${ic('world-search')}${vid ? 'Finding it on YouTube' : 'Searching online'}</li><li>${ic('flame')}Working out the minutes, calories and steps</li><li>${ic('shield-check')}Checking that it’s a real, safe exercise</li></ol><p class="soft small">This can take up to a minute.</p>`, 'Looking it up'), token = w.firstChild;
+  let r; try { r = await api('exercise', vid ? { link: raw } : { text, sure: !!sure }, 90000); } catch (e) { if (w.contains(token)) { const d = show(`<h1 style="font-size:1.5rem">Couldn’t look it up</h1><p>${esc(e.message)}</p><button class="btn" id="re">Try again</button>${vid ? '<button class="btn quiet" id="yb">Use another link</button>' : ''}<button class="link" id="bk">Back to the list</button>`, 'Couldn’t look it up'); if (vid) $('#yb', d).onclick = () => openVideo(k, look); $('#re', d).onclick = () => newExercise(raw, k, look, sure); } return; }
   const there = w.open && w.contains(token); // they may have closed it while waiting
   if (r.same && EX[r.same]) { if (there) same(r.same); return; }
   if (r.near) { const known = {}; for (const n of r.near) { const o = cleanOwn({ ...n.ex, id: n.id }); if (o) known[o.id] = o; } if (Object.keys(known).length) { if (there) alike(Object.keys(known), known); return; } }
-  const o = r.ex && cleanOwn({ ...r.ex, id: r.id });
-  if (!o) { if (there) { const d = show(`<div class="stamp emo" aria-hidden="true">🤔</div><h1 style="font-size:1.5rem">That’s not a valid exercise</h1><p>${NOTEX[r.not] || NOTEX.unclear} Please choose something else.</p><form class="exsearch">${ic('search')}<input id="xq" type="search" maxlength="50" autocomplete="off" placeholder="Type another exercise" aria-label="Type another exercise"></form><button class="btn" id="go">Check this one</button><button class="link" id="bk">Back to the list</button>`, 'Not a valid exercise'), go = e => { e.preventDefault(); const v = $('#xq', d).value.trim(); if (FIT.clean(v).length >= 3) newExercise(v, k, look); else $('#xq', d).focus(); }; $('.exsearch', d).onsubmit = go; $('#go', d).onclick = go; } return; }
+  let o = r.ex && cleanOwn({ ...r.ex, id: r.id }); const typed = o && o.yt && S.own.find(z => z.vt === o.vt && !z.yt); if (typed) o = { ...typed, yt: o.yt, by: o.by }; // the title was added first, so the link joins it
+  if (!o) { if (there) { const d = show(`<div class="stamp emo" aria-hidden="true">🤔</div><h1 style="font-size:1.5rem">${r.not === 'video' ? 'That’s not a workout video' : 'That’s not a valid exercise'}</h1><p>${NOTEX[r.not] || NOTEX.unclear} Please choose something else.</p><form class="exsearch">${ic('search')}<input id="xq" type="search" maxlength="150" autocomplete="off" placeholder="Type another exercise" aria-label="Type another exercise"></form><button class="btn" id="go">Check this one</button><p class="soft">Is it a video? Paste its YouTube link.</p>${linkForm}<p class="err" id="ye" role="alert" hidden></p><button class="btn quiet" id="yg">Check this video</button><button class="link" id="bk">Back to the list</button>`, 'Not a valid exercise'), go = e => { e.preventDefault(); const v = $('#xq', d).value.trim(); if (FIT.clean(v).length >= 3) newExercise(v, k, look); else $('#xq', d).focus(); }; $('.exsearch', d).onsubmit = go; $('#go', d).onclick = go; wireLink(d, k, look); } return; }
   keepOwn(o); if (!there) { toast(`${o.n} was added to your exercises`); return; }
   const min = o.d, d = show(`<div class="stamp emo" aria-hidden="true">🎉</div><h1 style="font-size:1.5rem">Congratulations! Your exercise has been added</h1>
   <div class="exmatch big">${ic(OWNICON[o.c], 'chip')}<span><b>${o.n}</b><small>${FIT.CATS[o.c][0]}</small></span></div>
   <dl class="exfacts"><div><dt>Time</dt><dd>${min} min</dd></div><div><dt>For you</dt><dd>${exKcal(o.id, min)} calories</dd></div><div><dt>Effort</dt><dd>${o.met < 2 ? 'Light' : o.met < 5 ? 'Moderate' : 'Hard'}</dd></div></dl>
-  <button class="btn" id="ad">${look ? 'See it in full' : k === today() ? 'Add to today' : 'Add to this day'}</button>
-  <section><h2>Step by step</h2><ol class="tips nums">${o.how.map(s => `<li>${s}</li>`).join('')}</ol></section>${factsOf(o)}<section><h2>Tips</h2><ul class="tips">${o.tips.map(s => `<li>${s}</li>`).join('')}</ul></section>${srcOf(o)}<button class="link" id="bk">Back to the list</button>`, 'Exercise added'); confetti(d); $('#ad', d).onclick = () => useIt(o.id);
+  ${claimNote(o)}<button class="btn" id="ad">${look ? 'See it in full' : k === today() ? 'Add to today' : 'Add to this day'}</button>
+  ${watch(o)}${o.vt && !o.yt ? `<section><h2>Have the link?</h2><p class="soft">Paste it so the Watch button opens this exact video.</p>${linkForm}<p class="err" id="ye" role="alert" hidden></p><button class="btn quiet" id="yg">Save the link</button></section>` : ''}<section><h2>Step by step</h2><ol class="tips nums">${o.how.map(s => `<li>${s}</li>`).join('')}</ol></section>${factsOf(o)}<section><h2>Tips</h2><ul class="tips">${o.tips.map(s => `<li>${s}</li>`).join('')}</ul></section>${srcOf(o)}<button class="link" id="bk">Back to the list</button>`, 'Exercise added'); confetti(d); if (o.vt && !o.yt) wireLink(d, k, look); $('#ad', d).onclick = () => useIt(o.id);
 }
 const factsOf = e => `<section class="facts">${e.mus ? `<p><strong>What it works.</strong> ${e.mus}.</p>` : ''}<p><strong>How it should feel.</strong> ${e.feel}</p><p><strong>What you need.</strong> ${e.need}.</p>${e.care ? `<p><strong>Be careful.</strong> ${e.care}</p>` : ''}</section>`.replace(/\.\.<\/p>/g, '.</p>');
-const srcOf = e => e.mine || e.src ? `<p class="soft small">${e.src ? `Looked up online: <a href="${e.src.u}" target="_blank" rel="noopener">${e.src.t}</a>. ` : ''}Put together by AI and compared with measured exercises, so the numbers are estimates.</p>` : '';
+function watch(e) { // the video itself
+  return !e.yt ? '' : `<section class="ytbox"><p><strong>${e.vt}</strong>${e.by ? `<br><span class="soft">${e.by} on YouTube</span>` : ''}</p>${video(e.q, 'Watch on YouTube', e.yt)}</section>`;
+}
+function claimNote(e) { // why our number is lower than the title's
+  const says = e.vt && FIT.claim(e.vt), real = Math.round(e.met * 3.5 * S.profile.kg / 200 * e.d); return says && says > real * 1.2 ? `<p class="claim"><strong>Why not ${fmt(says)}?</strong> That’s the title’s number, not yours. At ${S.profile.kg} kg, ${e.d} minutes at this effort burns about ${fmt(real)}. We count that, so you don’t eat back calories you didn’t burn.</p>` : '';
+}
+const srcOf = e => e.mine || e.src ? `<p class="soft small">${e.src ? `Looked up online: <a href="${e.src.u}" target="_blank" rel="noopener">${e.src.t}</a>. ` : ''}${e.vt ? 'Worked out from the video’s title. We can’t watch the video, so check that it suits you. The calories are estimates.' : 'Put together by AI and compared with measured exercises, so the numbers are estimates.'}</p>` : '';
 function keepOwn(o) { const { i, g, q, main, mine, ...x } = o; delete x.off; S.own = [...S.own.filter(z => z.id !== x.id), x]; useOwn(S.own); save(); }
 function dropOwn(id) { const o = S.own.find(z => z.id === id); if (!o) return; o.off = true; useOwn(S.own); save(); $('#sheet').close(); render(); toast(`${o.n} removed from your list`, 'Undo', () => { delete o.off; useOwn(S.own); save(); render(); }); }
 function addPick(x, min) {
@@ -284,16 +306,16 @@ function openPick() {
 function viewMove() {
   const k = today(), date = dparse(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const safe = '<p class="soft small">Stop and get help if you have chest pain, feel faint or can’t catch your breath. Ask a doctor before starting if you have a heart condition, an injury or are pregnant.</p>';
-  if (!S.move) return `<div class="pad set"><div><p class="soft">${date}</p><h1>Today’s exercise</h1><p class="soft" style="margin-top:.25rem">${moved(k) ? `💪 You burned ${fmt(moved(k))} calories today. Great job!` : 'Do what you enjoy. What you burn is added to what you can eat today.'}</p></div>${timerState() ? '<button class="btn" data-do="timer">Back to your timer</button>' : ''}<div class="today">${movesOn(k)}<button class="btn" data-do="addex" style="margin-top:1rem">Add an exercise</button></div>${badgeCard()}<section><h2>Want a plan for every day?</h2><p class="soft">Pick a style and the app chooses each day’s exercise, with steps and videos.</p><button class="btn quiet" data-do="goal">Get a weekly plan</button></section><section><h2>Exercise guide</h2><p class="soft">${howMany()} exercises with steps. You can add your own too.</p><button class="btn quiet" data-do="library">${ic('search')} Search all exercises</button></section>${safe}</div>`;
-  const w = Math.floor(daysBetween(S.move.start, k) / 7), days = weekDays(k), all = days.flatMap(d => work(d).map(e => [d, e])), dn = all.filter(([d, e]) => doneFor(d, e.slot)).length, rest = !work(k).length;
+  if (!S.move) return `<div class="pad set"><div><p class="soft">${date}</p><h1>Today’s exercise</h1><p class="soft" style="margin-top:.25rem">${moved(k) ? `💪 You burned ${fmt(moved(k))} calories today. Great job!` : 'Do what you enjoy. What you burn is added to what you can eat today.'}</p></div>${timerState() ? '<button class="btn" data-do="timer">Back to your timer</button>' : ''}<div class="today">${movesOn(k)}<button class="btn" data-do="addex" style="margin-top:1rem">Add an exercise</button></div>${badgeCard()}<section><h2>Want a plan for every day?</h2><p class="soft">Pick a style and the app works out how much to burn each day. You choose the exercise.</p><button class="btn quiet" data-do="goal">Get a weekly plan</button></section><section><h2>Exercise guide</h2><p class="soft">${howMany()} exercises with steps. You can add your own too.</p><button class="btn quiet" data-do="library">${ic('search')} Search all exercises</button></section>${safe}</div>`;
+  const w = Math.floor(daysBetween(S.move.start, k) / 7), days = weekDays(k), all = days.filter(d => dayGoal(d)), dn = all.filter(d => d <= k && moved(d) >= (d < k && S.plan[d] && S.plan[d].need || dayNeed(d)) * .95).length, rest = !dayGoal(k);
   const t = timerState();
   return `<div class="pad set"><div><p class="soft">${date}</p><h1>${rest ? 'Rest day' : 'Today’s exercise'}</h1><p class="soft" style="margin-top:.25rem">${w < 3 ? `Week ${w + 1} of your plan.${S.move.style === 'str' ? '' : ' Sessions start short and reach full length in week 4.'}` : `Week ${w + 1} of your plan.`}</p></div>
   ${t ? `<button class="btn" data-do="timer">Back to your timer: ${EX[t.x].n}</button>` : ''}
-  <div class="today">${burnBar(k)}${movesOn(k)}<button class="btn quiet" data-do="addex" style="margin-top:1rem">Add an exercise</button></div>
+  <div class="today">${burnBar(k)}${movesOn(k)}${chooser(k)}<button class="btn quiet" data-do="addex" style="margin-top:1rem">Add an exercise</button></div>
   ${badgeCard()}
   <section><h2>This week</h2><div><div class="track"><i style="width:${all.length ? dn / all.length * 100 : 0}%"></i></div><p class="soft small" style="margin-top:.375rem">${all.length ? `${dn} of ${all.length} sessions done. ${dn === all.length ? 'Full week, well done!' : losing() ? 'If you skip one, it’s added to the next days.' : 'Missed one? Just carry on with the next.'}` : 'Your first sessions start tomorrow.'}</p></div>
-  <div>${days.map(d => d === k ? '' : movesOn(d, dparse(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))).join('')}</div></section>
-  ${days[6] === k ? `<section><h2>Next week</h2><div>${weekDays(shift(k, 1)).map(d => movesOn(d, dparse(d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))).join('')}</div></section>` : ''}
+  <div>${days.map(d => d === k ? '' : weekDay(d)).join('')}</div></section>
+  ${days[6] === k ? `<section><h2>Next week</h2><div>${weekDays(shift(k, 1)).map(weekDay).join('')}</div></section>` : ''}
   <section><h2>Did something else?</h2><p class="soft">Basketball, swimming, extra walking: it all counts.</p><button class="btn quiet" data-do="library">${ic('search')} Search all ${howMany()} exercises</button><button class="btn quiet" data-do="goal">Change my plan</button></section>${safe}</div>`;
 }
 
@@ -304,15 +326,15 @@ function stages(x, min) { // [title, minutes, what to do]
   if (min < 10) return [['Warm up', 1, e.warm], ['Main part', min - 2, e.main === 'JOG' ? jog : e.main], ['Cool down', 1, e.cool]];
   return [['Warm up', a, e.warm], [e.g === 'rest' ? 'Stretch' : 'Main part', min - a - b, e.main === 'JOG' ? jog : e.main], ['Cool down', b, e.cool]];
 }
-const video = (q, label) => `<a class="vid" href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}" target="_blank" rel="noopener">${ic('video')}${label}</a>`;
+const video = (q, label, id) => `<a class="vid" href="https://www.youtube.com/${id ? 'watch?v=' + id : 'results?search_query=' + encodeURIComponent(q)}" target="_blank" rel="noopener">${ic('video')}${label}</a>`;
 function openMove(k, slot, x, min) {
   const e = EX[x], d0 = slot == null ? null : doneFor(k, slot), future = k > today(), w = S.move ? Math.floor(daysBetween(S.move.start, k) / 7) : 0, sets = w < 2 ? 2 : 3;
   const body = e.moves ? `<p>Do <strong>${sets} rounds</strong> of these. Rest about 1 minute between rounds.</p><ol class="how">${e.moves.map(m => `<li><h3>${m[0]} <span class="soft">${m[1]}</span></h3><ul>${m[2].map(s => `<li>${s}</li>`).join('')}</ul>${video(m[3], 'Watch ' + m[0].toLowerCase())}</li>`).join('')}</ol>` : '<ol class="how" id="st"></ol>';
   const same = (e.g === 'cardio' ? CARDIO : e.g === 'strength' ? STRENGTH : []).filter(o => o !== x).sort((a, b) => Math.abs(EX[a].met - e.met) + (EX[a].c === e.c ? 0 : 2) - Math.abs(EX[b].met - e.met) - (EX[b].c === e.c ? 0 : 2)).slice(0, 8);
   const dn = dparse(k).toLocaleDateString('en-US', { weekday: 'long' });
   const s = sheet(`<div class="stack"><div class="mhead">${ic(e.i, 'chip xl')}<div><h1 style="font-size:1.5rem">${e.n}</h1><p class="soft small">${k === today() ? 'Today, ' : ''}${dparse(k).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p></div></div>
-  <div class="field"><div class="lab">How long</div><div class="step"><button type="button" data-n="-5" aria-label="5 minutes less">−</button><output id="mm"></output><button type="button" data-n="5" aria-label="5 minutes more">+</button></div><p class="soft small" id="mk" style="margin-top:.375rem;text-align:center"></p></div>
-  <div class="mact">${future ? '' : e.moves ? '' : `<button class="btn quiet" id="go">${ic('player-play')}Start timer</button>`}${video(e.q, 'Watch how')}</div>
+  <div class="field"><div class="lab">How long</div><div class="step"><button type="button" data-n="-5" aria-label="5 minutes less">−</button><output id="mm"></output><button type="button" data-n="5" aria-label="5 minutes more">+</button></div><p class="soft small" id="mk" style="margin-top:.375rem;text-align:center"></p></div>${claimNote(e)}
+  <div class="mact">${future ? '' : e.moves ? '' : `<button class="btn quiet" id="go">${ic('player-play')}Start timer</button>`}${e.yt ? video(e.q, 'Watch video', e.yt) : video(e.q, 'Watch how')}</div>
   ${future ? '' : `<button class="btn" id="dn">${d0 ? 'Save changes' : 'Mark as done'}</button>`}
   <section><h2>Step by step</h2>${e.how ? `<ol class="tips nums">${e.how.map(t => `<li>${t}</li>`).join('')}</ol><h3 style="margin-top:1rem">Your ${min} minutes</h3>` : ''}${body}</section>
   ${factsOf(e)}
