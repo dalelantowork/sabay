@@ -13,6 +13,23 @@ self.ENGINE = (() => {
   const NOT = new Set('no without walang wala minus except hold'.split(' '));
   const WEIGHT = { g: 1, gram: 1, grams: 1, gm: 1, gms: 1, grm: 1, kg: 1000, kilo: 1000, kilos: 1000, ml: 1, l: 1000, liter: 1000, litre: 1000, oz: 28.35, ounce: 28.35, ounces: 28.35, lb: 453.6, lbs: 453.6 };
 
+  // "no mayo", "walang itlog": what the word means in a recipe
+  const LEAVE = {}; Object.entries({ mayo: 'mayo mayonnaise mayonaise mayonnaisse', egg: 'egg itlog', potato: 'potato patatas', carrot: 'carrot', onion: 'onion sibuyas', garlic: 'garlic bawang', 'pliver lspread': 'liver atay', oil: 'oil mantika', 'sugar brown': 'sugar asukal', cheese: 'cheese keso', hotdog: 'hotdog', raisin: 'raisin pasas', tomato: 'tomato kamatis', coco: 'gata coconut', pb: 'peanut mani', soy: 'soy toyo', eggplant: 'eggplant talong', okra: 'okra', squash: 'squash kalabasa', ampalaya: 'ampalaya', beans: 'sitaw', radish: 'radish labanos', kang: 'kangkong', rice: 'rice kanin', butter: 'butter', 'milk cmilk': 'milk gatas', shrimp: 'shrimp hipon', calamansi: 'calamansi', bell: 'pepper', '': 'chili sili chicharon' }).forEach(([k, v]) => v.split(' ').forEach(w => { LEAVE[w] = LEAVE[one(w)] = k ? k.split(' ') : ['']; }));
+  const SIDE = { egg: ['friedegg', 'boiledegg', 'egg', 'scrambled'], rice: ['rice', 'sinangag', 'brownrice'] }; // the same words in a set meal such as tapsilog
+  function leaveOut(parts) { // moves "without egg" from the leftover words to p.no, but only when we know exactly what it changes
+    for (let n = 0; n < parts.length; n++) {
+      const p = parts[n], at = p.extra.findIndex(w => NOT.has(w)); if (at < 0 || !(p.combo || (p.id && self.REC[p.id]))) continue;
+      const ws = p.extra.slice(at).filter(w => !NOT.has(w) && w !== 'or' && !GLUE.has(w)); if (!ws.length || !ws.every(w => LEAVE[one(w)])) continue; const no = ws.map(one);
+      for (let q; (q = parts[n + 1]) && q.joined && q.q === undefined && !q.unit && q.grams === undefined && (q.raw ? q.extra.length === 1 : !q.extra.length);) { const w = one(q.text.trim()); if (!LEAVE[w] || w === 'rice' || w === 'kanin') break; no.push(w); parts.splice(n + 1, 1); } // "without egg and mayo"
+      p.no = [...new Set(no)]; p.extra = p.extra.slice(0, at);
+    }
+    return parts;
+  }
+  function less(f, no) { // the same dish with those ingredients taken out of the recipe
+    let left = 1; const v = [f.k, f.p, f.c, f.f]; for (const [i, share] of self.REC[f.i].g) if (no.some(w => LEAVE[w].includes(i)) && left - share > .3) { left -= share; self.RAW[i].forEach((x, m) => { v[m] -= x * share; }); }
+    const [k, p, c, t] = v.map(x => Math.max(0, x / left)); return { ...f, n: `${f.n}, no ${no.join(' or ')}`, k: Math.round(k), p: +p.toFixed(1), c: +c.toFixed(1), f: +t.toFixed(1) };
+  }
+
   let foods, byKey, words, longest, real;
   function build() {
     if (foods) return; foods = new Map(); byKey = new Map(); words = new Set(); longest = 1; for (const f of self.FOODS) foods.set(f.i, f);
@@ -44,6 +61,7 @@ self.ENGINE = (() => {
     t = t.replace(/(\d+)\s+(\d)\s*\/\s*(\d+)/g, (m, a, b, c) => +c ? String(+a + b / c) : m).replace(/(\d+)\s*\/\s*(\d+)/g, (m, a, b) => +b ? String(+(a / b).toFixed(3)) : m)
       .replace(/3\s*(-|n)?\s*(in|n|-)+\s*-?\s*1\b/g, ' threeinone ').replace(/\bbig\s+mac\b/g, ' bigmac ').replace(/\bc2\b/g, ' ctwo ').replace(/\b7\s*-?\s*up\b/g, ' sprite ').replace(/\bw\/\s*o\b/g, ' without ').replace(/\bw\//g, ' with ').replace(/(\d)\s*[x×]\s/g, '$1 ').replace(/\s[x×]\s*(\d)/g, ' $1 ').replace(/(\d)\.(?!\d)/g, '$1 ').replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2')
       .replace(/\b(mac|macaroni|ham|sweet|sour|burger|pork)\s+(?:and|&|n)\s+(cheese|sour|beans)\b/g, '$1 $2').replace(/\b(half|kalahating)\s+(a|an)\b/g, '.5').replace(/\bhalf\s+(cup|order|plate|bowl|serving|glass|slice|piece|can)/g, '.5 $1').replace(/\b(a|one|isang)\s+(half|dozen|couple|quarter)\b/g, '$2').replace(/\b(\d+(?:\.\d+)?|one|two|three|four|a|isang)\s+and\s+(?:a\s+)?half\b/g, (m, a) => String((+a || NUM[a] || 1) + .5));
+    t = t.replace(/\b(no|without|walang|wala)\s+([a-z]+)\s+(?:or|nor|o)\s+(?:no\s+|walang\s+)?([a-z]+)/g, '$1 $2 $1 $3'); // no mayo or egg
     const toks = []; for (const seg of t.split(/[,;+&\n]|\.(?!\d)|\b(?:and|with|plus|tapos|saka|tsaka|at|may|then|topped with|kasama)\b/)) { const w = seg.replace(/[^a-z0-9.]+/g, ' ').trim().split(/\s+/).filter(x => x && x !== '.'); if (w.length) toks.push(w); }
     const out = [];
     for (const seg of toks) {
@@ -58,14 +76,14 @@ self.ENGINE = (() => {
         else if (num !== null || (NUM[x] && !(x === 'a' && cur.q))) { const v = num ?? NUM[x]; cur.q = cur.q && (x === 'half' || x === 'dozen' || NUM[x] < 1) ? cur.q * v : v; i++; }
         else if (UNIT[x]) { cur.unit = UNIT[x]; i++; } else if (SIZE[x]) { cur.size = SIZE[x]; i++; } else { if (!SKIP.has(x)) left.push(x); i++; }
         const last = here[here.length - 1]; // "rice 2 cups", "adobo 150 g"
-        if (last && i >= w.length && !left.length) { for (const k of ['q', 'unit', 'grams', 'per', 'size']) if (cur[k] !== undefined && last[k] === undefined) last[k] = cur[k]; cur = {}; }
+        if (last && i >= w.length && (!left.length || NOT.has(left[0]))) { for (const k of ['q', 'unit', 'grams', 'per', 'size']) if (cur[k] !== undefined && last[k] === undefined) last[k] = cur[k]; cur = {}; }
       }
       if (left.every(y => NOT.has(y))) left = []; // "no ulam"
       if (left.length) { if (here.length) here[here.length - 1].extra = [...here[here.length - 1].extra, ...left]; else here.push({ raw: 1, ...cur, extra: left }); }
       else if (!here.length && Object.keys(cur).length && out.length) { const last = out[out.length - 1]; for (const k of Object.keys(cur)) if (k === 'grams' || k === 'per' || last[k] === undefined) last[k] = cur[k]; } // ", maybe around 50 grams"
-      here.forEach(p => { p.text = seg.join(' '); }); out.push(...here);
+      here.forEach((p, n) => { p.text = seg.join(' '); if (!n && here.length === 1 && seg.length === 1) p.joined = 1; }); out.push(...here);
     }
-    return out;
+    return leaveOut(out);
   }
   // Extra words that would change the numbers ("without egg", "flakes") mean the match isn't safe.
   const safe = p => !p.raw && !p.extra.length;
@@ -78,7 +96,7 @@ self.ENGINE = (() => {
     return { name: f.n, amount: p.text || '', g, said, id: f.s === 'ai' ? '' : f.i, k: f.k, p: f.p, c: f.c, f: f.f, ...(f.x ? { x: 1 } : {}), lo: Math.round(k * (1 - e)), hi: Math.round(k * (1 + e)), why: said ? 'You gave the weight' : f.x ? `${n(q)} order${q === 1 ? '' : 's'}` : `${n(q)} × ${un.replace(/^\d+ /, '')}, ${Math.round(g / q)} g each${how === 'learned' ? ' (learned from your past meals)' : ''}`, src: f.src || src(f), ref: f.i, sizes: base, unit: p.unit || '', q };
   }
   function sized(f, p) { const want = p.size < 1 ? 'small' : p.size > 1 ? 'large' : ''; const u = want && f.u.find(x => label(x).startsWith(want) && (!p.unit || label(x).includes(p.unit))); return u ? u[1] : unitOf(f, p.unit)[1] * p.size; }
-  const expand = (p, learned) => p.combo ? self.COMBO[p.combo].map(([i, u, q]) => { const f = foods.get(i), x = f.u.find(z => label(z) === u) || f.u[0]; return { ...item(f, { q: q * (p.q ?? 1), unit: '', per: undefined, text: p.text }, learned), g: Math.round(x[1] * q * (p.q ?? 1)) }; }).map(fix) : [item(foods.get(p.id), p, learned)];
+  const expand = (p, learned) => p.combo ? self.COMBO[p.combo].filter(([i]) => !(p.no || []).some(w => (LEAVE[w] || []).some(k => (SIDE[k] || [k]).includes(i)))).map(([i, u, q]) => { const f = foods.get(i), x = f.u.find(z => label(z) === u) || f.u[0]; return { ...item(f, { q: q * (p.q ?? 1), unit: '', per: undefined, text: p.text }, learned), g: Math.round(x[1] * q * (p.q ?? 1)) }; }).map(fix) : p.no ? [{ ...item(less(foods.get(p.id), p.no), p, learned), id: '' }] : [item(foods.get(p.id), p, learned)];
   const fix = i => { const k = i.k * i.g / 100, r = i.hi / Math.max(1, (i.lo + i.hi) / 2) - 1; return { ...i, lo: Math.round(k * (1 - Math.min(.3, r || .1))), hi: Math.round(k * (1 + Math.min(.3, r || .1))), sizes: [], why: `${i.x ? '1 order' : i.g + ' g'}, part of a set meal` }; };
   return { norm, key, one, read, safe, item, expand, unitOf, food: i => { build(); return foods.get(i); }, find: p => { build(); return byKey.get(key(norm(p).split(' '))); }, words: () => { build(); return words; }, GLUE };
 })();
